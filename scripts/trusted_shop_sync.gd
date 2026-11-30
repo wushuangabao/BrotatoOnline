@@ -55,7 +55,7 @@ func observe(state: Dictionary) -> void:
 	if incoming == epoch:
 		var index = int(state.player_index)
 		revisions[index] = max(int(revisions.get(index, 0)), int(state.get("shop_owner_revision", 0)))
-		acknowledged[index] = int(revisions[index])
+		acknowledged[index] = max(int(acknowledged.get(index, 0)), int(state.get("shop_owner_revision", 0)))
 
 func acknowledge(message: Dictionary) -> void:
 	var index = int(message.get("player_index", -1))
@@ -160,7 +160,7 @@ func flush() -> void:
 func transition_states() -> Array:
 	var result = []
 	for index in RunData.get_player_count():
-		if owns(index):
+		if owns(index) and int(revisions.get(index, 0)) > int(acknowledged.get(index, 0)):
 			result.append(snapshot(index))
 	return result
 

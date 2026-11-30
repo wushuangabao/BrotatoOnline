@@ -197,6 +197,7 @@ var _client_scene_change_in_flight_screen = ""
 var _client_scene_change_in_flight_path = ""
 var _client_scene_change_in_flight_until_msec = 0
 var _client_last_applied_game_scene_start_id = 0
+var _online_battle_scene: PackedScene = null
 var _client_scene_change_in_flight_logged_key = ""
 var _shop_inventory_custom_button_popup_key_by_player = {}
 var _shop_inventory_custom_button_connected_keys = {}
@@ -519,6 +520,7 @@ func reset_online_session_state(reason: String = "") -> void:
 	_last_shop_purchase_receipt_by_player.clear()
 	_pending_shop_purchase_repair_by_player.clear()
 	_client_last_applied_game_scene_start_id = 0
+	_online_battle_scene = null
 	_restore_local_content_configuration()
 	# Full per-room cleanup. This intentionally does not modify the player's real save data;
 	# it only clears transient online mirrors, Host catalogs, pending authoritative states,
@@ -603,7 +605,15 @@ func _ready() -> void:
 	# Shop UI and the session transport keep running while the tree is paused.
 	# Keep polling too, so entering a paused shop still installs purchase observers.
 	pause_mode = Node.PAUSE_MODE_PROCESS
+	ProgressData.connect("item_sets_changed", self, "_on_host_character_item_sets_changed")
 	set_process(true)
+
+func _on_host_character_item_sets_changed() -> void:
+	if not _is_game_host() or not _is_online_session_active() or _get_current_menu_screen_fast() != SCREEN_CHARACTER_SELECTION:
+		return
+	RunData.active_update_data_ids = ProgressData.active_update_data.duplicate()
+	_invalidate_host_character_catalog_cache()
+	_host_dlc_gate_catalog_dirty = true
 
 func _process(_delta: float) -> void:
 	# Offline/single-player must remain completely vanilla.
@@ -813,7 +823,7 @@ func receive_run_page_action_sync(from_steam_id: String, message: Dictionary, se
 		# A chunked repair or purchase receipt can follow a later action's reply.
 		# Its state revision must decide whether to apply/recover it; dropping it
 		# here would lose the purchase check or leave the repair permanently pending.
-		var reconcile_late_shop_result = not _is_game_host() and (action_type == "shop_purchase_repair" or (action_type == "shop_buy" and message.has("shop_purchase_receipt")))
+		var reconcile_late_shop_result = not _is_game_host() and (action_type in ["shop_purchase_repair", "item_box_item_added"] or (action_type == "shop_buy" and message.has("shop_purchase_receipt")))
 		if _is_stale_run_page_action(action_id) and not reconcile_late_shop_result:
 			return {}
 		_processed_run_page_action_ids[action_id] = OS.get_ticks_msec()
@@ -1017,6 +1027,10 @@ func receive_run_page_action_sync(from_steam_id: String, message: Dictionary, se
 		var ui = _find_progression_ui(true)
 		var host_state = _build_progression_visible_option(player_index, ui)
 		_attach_progression_marker_state(host_state, player_index, ui)
+		if action_type in ["item_box_take", "item_box_discard", "item_box_ban"]:
+			if not host_state.empty():
+				_last_local_run_page_state_key_by_player[player_index] = _progression_state_key(host_state)
+			return host_state
 		var all_states = _build_all_progression_visible_options(ui, true)
 		if not host_state.empty():
 			_last_local_run_page_state_key_by_player[player_index] = _progression_state_key(host_state)
@@ -2616,8 +2630,9 @@ func _apply_shop_combine_weapon_action(player_index: int, message: Dictionary) -
 		return false
 	if shop.has_method("_on_item_combine_button_pressed"):
 		shop._on_item_combine_button_pressed(weapon_data, player_index)
-		_close_shop_popup_for_player(shop, player_index, message)
-		_force_rebuild_shop_gear_container(shop, player_index)
+		# Vanilla removed both consumed elements and created the upgraded one.
+		# Replacing the inventory here invalidates its deferred focus callbacks.
+		_ensure_shop_inventory_popup_wiring_for_player(shop, player_index, not _is_game_host() and _is_local_client_player_index(player_index))
 		return true
 	return false
 
@@ -2758,11 +2773,7 @@ func _request_synced_shop_game_start(shop: Node, player_index: int) -> bool:
 
 	var steam_lobby = _get_session_manager()
 	if steam_lobby != null and steam_lobby.has_method("request_synced_shop_game_start"):
-		var force_full_held_items = false
-		if steam_lobby.has_method("should_force_full_item_list_for_next_scene_sync"):
-			force_full_held_items = bool(steam_lobby.should_force_full_item_list_for_next_scene_sync())
-		var run_config = _build_shop_start_run_config_for_scene_sync(force_full_held_items)
-		var accepted = bool(steam_lobby.request_synced_shop_game_start(shop, player_index, run_config))
+		var accepted = bool(steam_lobby.request_synced_shop_game_start(shop, player_index))
 		if accepted:
 			_pending_synced_shop_start_id = int(shop.get_instance_id())
 			return true
@@ -4987,8 +4998,11 @@ func _duplicate_shop_sync_variant(value):
 
 
 func _build_shop_run_data_sync_state(player_index: int, force_full_snapshot: bool = false, held_items_mode: String = SHOP_HELD_ITEMS_SYNC_HASH_ONLY, force_full_held_items: bool = false) -> Dictionary:
-	if player_index >= 0 and player_index < RunData.get_player_count() and (not RunData.players_data[player_index].recently_mutated.empty() or RunData.players_data[player_index].has_meta("bo_wave_inventory_changed")):
-		force_full_held_items = true
+	var crate_this_wave = false
+	if player_index >= 0 and player_index < RunData.get_player_count():
+		var player = RunData.players_data[player_index]
+		crate_this_wave = player.has_meta("bo_wave_inventory_changed") and int(player.get_meta("bo_wave_inventory_changed")) == RunData.current_wave
+		force_full_held_items = force_full_held_items or crate_this_wave or not player.recently_mutated.empty()
 	held_items_mode = _resolve_shop_held_items_sync_mode(held_items_mode, force_full_held_items)
 	var run_data_key = ""
 	var run_data_state = {}
@@ -5020,7 +5034,7 @@ func _build_shop_run_data_sync_state(player_index: int, force_full_snapshot: boo
 		run_data_key = _build_shop_run_data_sync_key(player_index)
 		include_full = true
 
-	if force_full_held_items and player_index >= 0 and player_index < RunData.get_player_count() and RunData.players_data[player_index].has_meta("bo_wave_inventory_changed"):
+	if crate_this_wave:
 		var suffix = ":inventory_after_wave:" + str(RunData.players_data[player_index].get_meta("bo_wave_inventory_changed"))
 		run_data_key = run_data_key.split(":inventory_after_wave:", true, 1)[0] + suffix
 		include_full = force_full or str(_host_shop_run_data_sent_key_by_player.get(player_index, "")) != run_data_key
@@ -5407,7 +5421,11 @@ func _close_shop_popup_for_player(shop: Node, player_index: int, focus_hint = nu
 func _restore_shop_focus_after_popup_close(shop: Node, player_index: int, focus_hint = null) -> void:
 	if not _is_valid_shop_node(shop) or player_index < 0:
 		return
-	call_deferred("_deferred_restore_shop_focus_after_popup_close", shop, player_index, focus_hint)
+	# Native inventory and popup handlers also defer focus changes. Resolve
+	# the destination after their callbacks and queued deletions have finished.
+	yield(get_tree(), "idle_frame")
+	if is_instance_valid(shop) and shop == get_tree().current_scene:
+		_deferred_restore_shop_focus_after_popup_close(shop, player_index, focus_hint)
 
 
 func _deferred_restore_shop_focus_after_popup_close(shop: Node, player_index: int, focus_hint = null) -> void:
@@ -5416,17 +5434,17 @@ func _deferred_restore_shop_focus_after_popup_close(shop: Node, player_index: in
 	var focus_emulator = Utils.get_focus_emulator(player_index)
 	if _is_live_ref(focus_emulator):
 		var current = _safe_get(focus_emulator, "focused_control", null)
-		if _is_live_ref(current) and current is Control and current.is_visible_in_tree():
+		if _is_shop_focus_available(current):
 			return
 
 	var target = _find_shop_focus_restore_control(shop, player_index, focus_hint)
 	if not _is_live_ref(target):
 		return
-	if not (target is Control) or not target.is_visible_in_tree():
+	if not _is_shop_focus_available(target):
 		return
 
 	if _is_live_ref(focus_emulator):
-		Utils.focus_player_control(target, player_index, focus_emulator)
+		focus_emulator.focused_control = target
 	else:
 		target.call_deferred("grab_focus")
 
@@ -5436,6 +5454,10 @@ func _deferred_restore_shop_focus_after_popup_close(shop: Node, player_index: in
 	if target_key != "":
 		_last_shop_focus_target_by_player[player_index] = target_key
 		_last_local_shop_focus_key.erase(player_index)
+
+
+func _is_shop_focus_available(control) -> bool:
+	return is_instance_valid(control) and control is Control and not control.is_queued_for_deletion() and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE and not (control is BaseButton and control.disabled)
 
 
 func _find_shop_focus_restore_control(shop: Node, player_index: int, focus_hint = null):
@@ -5450,21 +5472,23 @@ func _find_shop_focus_restore_control(shop: Node, player_index: int, focus_hint 
 		preferred_index = _get_player_weapon_index_for_action_payload(player_index, focus_hint)
 
 	var weapons = _get_shop_inventory_elements(shop, player_index, true)
-	if not weapons.empty():
-		if preferred_index < 0:
-			preferred_index = 0
-		preferred_index = clamp(preferred_index, 0, weapons.size() - 1)
-		return weapons[preferred_index]
+	var live_weapons = []
+	for weapon in weapons:
+		if _is_shop_focus_available(weapon):
+			live_weapons.append(weapon)
+	if not live_weapons.empty():
+		return live_weapons[clamp(preferred_index, 0, live_weapons.size() - 1)]
 
 	var items = _get_shop_inventory_elements(shop, player_index, false)
-	if not items.empty():
-		return items[0]
+	for item in items:
+		if _is_shop_focus_available(item):
+			return item
 
 	var reroll_button = shop._get_reroll_button(player_index) if shop.has_method("_get_reroll_button") else null
-	if _is_live_ref(reroll_button) and reroll_button is Control and reroll_button.is_visible_in_tree():
+	if _is_shop_focus_available(reroll_button):
 		return reroll_button
 	var go_button = shop._get_go_button(player_index) if shop.has_method("_get_go_button") else null
-	if _is_live_ref(go_button) and go_button is Control and go_button.is_visible_in_tree():
+	if _is_shop_focus_available(go_button):
 		return go_button
 	return null
 
@@ -6716,13 +6740,22 @@ func _ensure_host_item_box_take_sync_connection(ui: Node) -> void:
 
 
 func _on_host_item_box_take_for_inventory_sync(item_data, consumable) -> void:
-	# Main's earlier signal connection has already applied the reward, including
-	# 1.2.0.2 equip mutations or a full-inventory weapon combine. The original
-	# signal argument is not necessarily the item now held by the player.
 	if not _is_game_host() or not _is_online_session_active() or item_data == null:
 		return
 	var player_index = int(_safe_get(consumable, "player_index", -1))
 	if player_index < 0 or player_index >= _get_run_player_count():
+		return
+	# The menu singleton can receive the signal before Main equips the item.
+	# Protect a simultaneous shop transition, then capture after all listeners.
+	RunData.players_data[player_index].set_meta("bo_wave_inventory_changed", RunData.current_wave)
+	_mark_host_shop_run_data_dirty(player_index)
+	call_deferred("_send_settled_crate_inventory", item_data, consumable.consumable_data, player_index, RunData.current_wave, RunData.players_data[player_index])
+
+
+func _send_settled_crate_inventory(item_data, consumable_data, player_index: int, wave: int, player) -> void:
+	if not _is_game_host() or not _is_online_session_active() or wave != RunData.current_wave:
+		return
+	if player_index >= _get_run_player_count() or player != RunData.players_data[player_index]:
 		return
 	var item_state = _serialize_item_parent_data(item_data)
 	if item_state.empty():
@@ -6731,14 +6764,10 @@ func _on_host_item_box_take_for_inventory_sync(item_data, consumable) -> void:
 	if run_data_after.empty():
 		return
 	var mutated_indices = []
-	var player = RunData.players_data[player_index]
 	for item in player.recently_mutated:
 		var index = player.items.find(item)
 		if index >= 0:
 			mutated_indices.append(index)
-	# A newer shop transition may overtake this chunked reward. Even in late
-	# endless mode it must carry the complete post-crate inventory baseline.
-	player.set_meta("bo_wave_inventory_changed", RunData.current_wave)
 	_mark_host_shop_run_data_dirty(player_index)
 	_queue_local_run_page_action({
 		"msg_type": "run_page_action_sync",
@@ -6752,8 +6781,35 @@ func _on_host_item_box_take_for_inventory_sync(item_data, consumable) -> void:
 		"consumable_stat_caps": RunData.max_consumable_stats_gained_this_wave[player_index].duplicate(true),
 		"item": item_state,
 		"item_id_hash": int(item_state.get("my_id_hash", 0)),
-		"consumable": _serialize_item_parent_data(consumable.consumable_data)
+		"consumable": _serialize_item_parent_data(consumable_data)
 	})
+
+
+func build_crate_inventory_delta(message: Dictionary) -> Dictionary:
+	var state = message.run_data_after
+	var items = state.items
+	if items.empty():
+		return message
+	# Native rewards usually append or replace the last entry. Earlier mutations
+	# invalidate the ordered prefix and are repaired from the authoritative copy.
+	var prefix = items.duplicate()
+	var last = prefix.pop_back()
+	# Characters and modified items carry per-instance effect state, which may
+	# have changed during combat. Always supply those slots from the host.
+	var overrides = {}
+	for index in prefix.size():
+		if prefix[index].has("bo_effect_state"):
+			overrides[str(index)] = prefix[index]
+			prefix[index] = null
+	var delta = message.duplicate()
+	var changed = state.duplicate()
+	changed["items"] = [last]
+	delta.erase("run_data_after")
+	delta["crate_result"] = changed
+	delta["prefix_count"] = prefix.size()
+	delta["prefix_hash"] = JSON.print(prefix, "", true).sha256_text()
+	delta["prefix_overrides"] = overrides
+	return delta
 
 
 func _apply_item_box_item_added(player_index: int, message: Dictionary) -> bool:
@@ -6772,6 +6828,28 @@ func _apply_item_box_item_added(player_index: int, message: Dictionary) -> bool:
 	if _get_trusted_shop_sync().owns(player_index) and _trusted_shop_sync.has_edits(player_index):
 		return false
 	var run_data_after = message.get("run_data_after", {})
+	if message.has("crate_result"):
+		var count = int(message.get("prefix_count", -1))
+		var prefix = _get_local_serialized_held_items(player_index)
+		if count < 0:
+			return false
+		if prefix.size() >= count:
+			prefix.resize(count)
+		var overrides = message.get("prefix_overrides", {})
+		for slot in overrides:
+			var index = int(slot)
+			if index >= 0 and index < prefix.size():
+				prefix[index] = null
+		if prefix.size() != count or JSON.print(prefix, "", true).sha256_text() != str(message.get("prefix_hash", "")):
+			_queue_local_run_page_action({"msg_type": "run_page_action_sync", "action_type": "item_box_inventory_repair", "player_index": _get_local_client_player_index(), "requested_player_index": player_index, "current_wave": RunData.current_wave, "shop_state_revision": revision})
+			return false
+		for slot in overrides:
+			var index = int(slot)
+			if index < 0 or index >= prefix.size():
+				return false
+			prefix[index] = overrides[slot]
+		run_data_after = message.crate_result.duplicate()
+		run_data_after["items"] = prefix + run_data_after.items
 	if typeof(run_data_after) != TYPE_DICTIONARY or run_data_after.empty():
 		return false
 	if not _apply_one_serialized_player_run_data(player_index, run_data_after):
@@ -6833,8 +6911,10 @@ func refresh_progression_for_join() -> void:
 # A rejoining client may receive the first reliable update before Main is ready.
 # The next visible-panel heartbeat requests the host's current choices, never an
 # old snapshot's choices. Throttle across all player panels on this UI.
-func request_missing_reward_state(ui: Node, container: Node, mode: String) -> void:
-	if str(container.get_meta("bo_confirmed_reward_mode", "")) == mode:
+func request_missing_reward_state(ui: Node, container: Node, mode: String, crystal_offer = null) -> void:
+	var panel = container._upgrades_container if mode == "upgrade" else container._items_container
+	var offer_matches = crystal_offer == null or str(container.get_meta("capybara_crystal_offer", "")) == crystal_offer
+	if offer_matches and panel.is_visible_in_tree() and str(container.get_meta("bo_confirmed_reward_mode", "")) == mode:
 		return
 	var idx = int(container.player_index)
 	var now = OS.get_ticks_msec()
@@ -7142,14 +7222,16 @@ func _queue_client_item_box_action(action_type: String, player_index: int) -> vo
 		return
 	if _is_game_host() or not _is_local_client_player_index(player_index):
 		return
-	var visible = _build_progression_visible_option(player_index)
-	if str(visible.get("mode", "")) != "item_box":
-		return
-	var container = _get_progression_player_container(_find_progression_ui(), player_index)
+	var ui = _find_progression_ui()
+	var container = _get_progression_player_container(ui, player_index)
 	if not _is_live_ref(container) or not container.has_meta("bo_box_offer"):
 		return
+	if not container._items_container.is_visible_in_tree() or not bool(ui._player_is_choosing[player_index]):
+		return
 	var current = container._item_data
-	if not _shop_item_matches_stable_identity(current, container.get_meta("bo_box_identity")):
+	if not is_instance_valid(current) or current.get_instance_id() != int(container.get_meta("bo_box_display_id", 0)):
+		container.set_meta("bo_confirmed_reward_mode", "")
+		request_missing_reward_state(ui, container, "item_box")
 		return
 	var choice = int(container._meca_effect_choice_selected)
 	if action_type == "item_box_take" and container._needs_meca_effect_choice() and not choice in [0, 1]:
@@ -7162,9 +7244,7 @@ func _queue_client_item_box_action(action_type: String, player_index: int) -> vo
 		"chosen_effect": _meca_choice_descriptor(current, choice),
 		"offer_id": str(container.get_meta("bo_box_offer")),
 		"effect_choice": choice,
-		"item": _serialize_item_parent_identity_for_action(current),
-		"item_id_hash": int(_get_dict_or_empty(visible.get("item_data", {})).get("my_id_hash", 0)),
-		"state_key": _progression_state_key(visible)
+		"item_id_hash": int(current.my_id_hash)
 	})
 	_mark_client_progression_button_pressed(player_index)
 	_client_reduce_local_progression_marker(player_index, "item_box", 0)
@@ -7257,30 +7337,8 @@ func _build_progression_marker_state(player_index: int, ui: Node = null) -> Dict
 	return {
 		"upgrade_count": upgrade_count,
 		"upgrade_level_hint": upgrade_level_hint,
-		# Preserve the Host marker queue exactly. The serialized consumable identity
-		# carries normal/legendary quality, and array order is the display/process order.
-		"item_box_queue": _serialize_progression_consumable_marker_queue(consumable_list)
+		"item_box_counts": _get_consumable_marker_counts(consumable_list)
 	}
-
-
-func _serialize_progression_consumable_marker_queue(consumable_list: Node) -> Array:
-	var queue = []
-	if not _is_live_ref(consumable_list):
-		return queue
-	var elements = _safe_get(consumable_list, "_elements", [])
-	if typeof(elements) == TYPE_ARRAY:
-		for consumable_data in elements:
-			var state = _serialize_item_parent_data(consumable_data)
-			if typeof(state) == TYPE_DICTIONARY and not state.empty():
-				queue.append(state)
-		return queue
-	# Safety fallback for unusual UI list implementations that do not expose _elements.
-	for child in consumable_list.get_children():
-		var child_consumable_data = _safe_get(child, "item_data", null) if child != null else null
-		var child_state = _serialize_item_parent_data(child_consumable_data)
-		if typeof(child_state) == TYPE_DICTIONARY and not child_state.empty():
-			queue.append(child_state)
-	return queue
 
 
 func _apply_progression_marker_state_to_container(container: Node, visible: Dictionary) -> void:
@@ -7302,8 +7360,13 @@ func _apply_progression_marker_state_to_container(container: Node, visible: Dict
 				max(0, int(marker_state.get("upgrade_count", 0))),
 				int(marker_state.get("upgrade_level_hint", visible.get("level", 0)))
 			)
-	if marker_state.has("item_box_queue"):
-		var consumable_list = _safe_get(holder, "consumables", null)
+	var consumable_list = _safe_get(holder, "consumables", null)
+	if typeof(marker_state.get("item_box_counts")) == TYPE_DICTIONARY:
+		var counts = marker_state.item_box_counts
+		var local = _get_consumable_marker_counts(consumable_list)
+		if int(counts.item_box) != int(local.item_box) or int(counts.legendary_item_box) != int(local.legendary_item_box):
+			_rebuild_consumable_marker_counts(consumable_list, int(counts.item_box), int(counts.legendary_item_box))
+	elif marker_state.has("item_box_queue"):
 		var item_box_queue = marker_state.get("item_box_queue", [])
 		if _is_live_ref(consumable_list) and typeof(item_box_queue) == TYPE_ARRAY:
 			_rebuild_consumable_marker_queue(consumable_list, item_box_queue)
@@ -7734,19 +7797,17 @@ func _apply_item_box_option_to_progression_container(container: Node, player_ind
 		if consumable_data != null:
 			container.set("_consumable_data", consumable_data)
 	var token = str(visible.get("offer_id", ""))
-	var identity = _build_shop_item_stable_identity(item_data)
-	var same_offer = token != "" and token == str(container.get_meta("bo_box_offer", "")) and _shop_item_matches_stable_identity(container._item_data, identity)
+	var same_offer = token != "" and token == str(container.get_meta("bo_box_offer", "")) and is_instance_valid(container._item_data) and container._item_data.get_instance_id() == int(container.get_meta("bo_box_display_id", 0))
 	var choice = int(container._meca_effect_choice_selected) if same_offer else -1
 	container.set_meta("bo_box_offer", token)
-	container.set_meta("bo_box_identity", identity)
 	if container.has_method("show_item"):
 		container.show_item(item_data)
 		if choice in [0, 1] and container._needs_meca_effect_choice():
 			container._meca_effect_choice_selected = choice
 			container.update_effect_choice_buttons_visuals()
 	else:
-		if container.get("_item_data") != null:
-			container.set("_item_data", item_data)
+		container.set("_item_data", item_data)
+	container.set_meta("bo_box_display_id", item_data.get_instance_id())
 	return true
 
 
@@ -7786,7 +7847,12 @@ func _maybe_emit_progression_options_processed_if_complete(ui: Node) -> void:
 
 func _emit_progression_options_processed_safely(ui_instance_id: int, wave: int) -> void:
 	var ui = instance_from_id(ui_instance_id)
-	if not _is_live_ref(ui):
+	if not _is_live_ref(ui) or ui != _find_progression_ui(false) or RunData.current_wave != wave:
+		return
+	# Another seat (or the next crystal offer) may have opened in the same
+	# packet after an idle seat queued this signal. Native Main hides the UI
+	# synchronously when its options_processed waiter resumes.
+	if ui._player_is_choosing.has(true):
 		return
 	_sanitize_current_main_pool("before_progression_options_processed")
 	if not _is_live_ref(ui):
@@ -8944,7 +9010,7 @@ func _apply_menu_scene_state_from_host(state: Dictionary) -> bool:
 		_pending_state_from_host = _last_state_from_host
 		return true
 
-	var apply_key = target_screen + "|" + target_scene_path + "|" + to_json(run_config)
+	var apply_key = target_scene_path + "|" + run_config_key
 	if target_screen == SCREEN_GAME and scene_start_id > 0:
 		apply_key += "|start_id=" + str(scene_start_id)
 	if apply_key == _last_client_scene_apply_key and now - _last_client_scene_apply_msec < MENU_SCENE_APPLY_DEBOUNCE_MSEC:
@@ -8966,7 +9032,15 @@ func _apply_menu_scene_state_from_host(state: Dictionary) -> bool:
 	# focus_emulator.gd _disconnect_focused_control(null/invalid).
 	_clear_focus_emulators_before_client_scene_change(current_screen, target_screen)
 
-	var err = get_tree().change_scene(target_scene_path)
+	var err = OK
+	if target_screen == SCREEN_GAME and scene_start_id > 0:
+		if _online_battle_scene == null or _online_battle_scene.resource_path != target_scene_path:
+			_online_battle_scene = load(target_scene_path) as PackedScene
+		if _online_battle_scene == null:
+			return false
+		err = get_tree().change_scene_to(_online_battle_scene)
+	else:
+		err = get_tree().change_scene(target_scene_path)
 	if err != OK:
 		return false
 	_client_scene_change_in_flight_screen = target_screen
@@ -9006,6 +9080,7 @@ func _repair_client_slot_layout_before_scene_change(target_screen: String) -> vo
 
 func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held_items_mode: String = SHOP_HELD_ITEMS_SYNC_COMPACT, force_full_held_items: bool = false) -> Dictionary:
 	held_items_mode = _resolve_shop_held_items_sync_mode(held_items_mode, force_full_held_items)
+	var active_updates = ProgressData.active_update_data if _get_current_menu_screen_fast() == SCREEN_CHARACTER_SELECTION else RunData.active_update_data_ids
 	var players = []
 	for player_index in range(RunData.get_player_count()):
 		var player_data = null
@@ -9054,7 +9129,7 @@ func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held
 		"zone_selected": int(ProgressData.settings.zone_selected),
 		"zone_is_random": bool(ProgressData.settings.zone_is_random),
 		"enabled_dlcs": RunData.enabled_dlcs.duplicate(),
-		"active_update_data_ids": RunData.active_update_data_ids.duplicate(),
+		"active_update_data_ids": active_updates.duplicate(),
 		# Host-authoritative future-wave schedule. This is required for D6+
 		# nightmare warning icons/fog/bullet-hell waves and for elite/horde
 		# warnings. Clients must not regenerate these RNG tables locally.
@@ -9700,6 +9775,8 @@ func _get_active_remote_client_ids_for_dlc_gate() -> Array:
 
 
 func _is_character_available_for_player(character, player_index: int) -> bool:
+	if not character is CharacterData or ItemService.get_disabled_required_update(character) != null:
+		return false
 	var slot_manager = _get_slot_manager()
 	if slot_manager == null or not slot_manager.has_method("get_remote_steam_id"):
 		return true
@@ -9799,6 +9876,7 @@ func _try_apply_host_dlc_gate_to_current_selection(fast_screen: String = "") -> 
 func _make_host_catalog_build_key(screen: String, selection: Node) -> String:
 	var parts = [screen, str(selection.get_instance_id()), str(RunData.get_player_count())]
 	if screen == SCREEN_CHARACTER_SELECTION:
+		parts.append(to_json(ProgressData.active_update_data))
 		var active_ids = _get_active_remote_client_ids_for_dlc_gate()
 		active_ids.sort()
 		for steam_id_value in active_ids:
@@ -10424,7 +10502,9 @@ func _on_client_inventory_element_pressed(element, selection: Node, screen: Stri
 			return
 		item_state = _element_to_state(concrete_element)
 
-	if not _is_host_catalog_item_selectable(screen, player_index, item_state):
+	var character = _safe_get(concrete_element, "item", null)
+	var item_set_disabled = screen == SCREEN_CHARACTER_SELECTION and character is CharacterData and ItemService.get_disabled_required_update(character) != null
+	if item_set_disabled or not _is_host_catalog_item_selectable(screen, player_index, item_state):
 		_clear_client_local_ready_after_send(selection, player_index)
 		return
 
@@ -11850,23 +11930,16 @@ func _find_supported_selection_node_recursive(node: Node) -> Node:
 
 
 func _is_supported_selection_node(node: Node) -> bool:
-	if node == null:
-		return false
-
-	var script_path = _get_script_path(node)
-	return script_path.find("ui/menus/run/character_selection.gd") != -1 \
-		or script_path.find("ui/menus/run/weapon_selection.gd") != -1 \
-		or script_path.find("ui/menus/run/difficulty_selection/difficulty_selection.gd") != -1
+	return _get_selection_screen(node) != "unknown"
 
 
 func _get_selection_screen(selection: Node) -> String:
-	var script_path = _get_script_path(selection)
-	if script_path.find("character_selection.gd") != -1:
-		return "character_selection"
-	if script_path.find("weapon_selection.gd") != -1:
-		return "weapon_selection"
-	if script_path.find("difficulty_selection.gd") != -1:
-		return "difficulty_selection"
+	if selection is CharacterSelection:
+		return SCREEN_CHARACTER_SELECTION
+	if selection is WeaponSelection:
+		return SCREEN_WEAPON_SELECTION
+	if selection is DifficultySelection:
+		return SCREEN_DIFFICULTY_SELECTION
 	return "unknown"
 
 
@@ -12011,6 +12084,10 @@ func _apply_host_content_configuration(config: Dictionary) -> void:
 	_host_content_override_active = true
 	if changed:
 		ItemService.init_unlocked_pool()
+		var selection = get_tree().current_scene
+		if selection is CharacterSelection:
+			selection._on_item_sets_changed()
+			_invalidate_selection_element_cache()
 
 
 func _restore_local_content_configuration() -> void:

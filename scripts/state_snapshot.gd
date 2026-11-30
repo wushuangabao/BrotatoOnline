@@ -1148,6 +1148,8 @@ func _build_progression_state(locator: Node, include_visible_options: bool = tru
 			"pending_other_consumable_count": int(box_counts.get("other", 0)),
 			"visible_option": {"mode": "none"}
 		}
+		if main.has_method("capybara_queue_crystal_upgrade"):
+			player_state["capybara_crystal_pending"] = int(main.capybara_crystal_upgrades_pending[player_index])
 		if include_visible_options:
 			# Wave-end/upgrade-page packets still carry the real queue entries and visible
 			# option data. Combat packets only carry counters so clients can repair the HUD
@@ -1392,14 +1394,16 @@ func apply_entity_kill_claim(from_steam_id: String, message: Dictionary) -> void
 	if bool(target.get("dead")):
 		return
 	var category = str(_last_entity_category_by_net_id.get(net_id, message.get("category", "")))
-	var allow_boss_elite = ENABLE_BOSS_ELITE_DEATH_REPORT_APPLY and (category == "boss" or category == "elite")
+	var allow_boss_elite = ENABLE_BOSS_ELITE_DEATH_REPORT_APPLY and _is_boss_elite_category(category)
 	var allow_looter = ENABLE_LOOTER_DEATH_REPORT_APPLY and category == "enemy" and _is_looter_entity(target)
-	if not ENABLE_DEATH_REPORT_APPLY and not allow_boss_elite and not allow_looter:
+	if not ENABLE_DEATH_REPORT_APPLY and not allow_boss_elite and not allow_looter and not allows_mod_entity_kill_claim(net_id):
 		return
 	var player_index = _get_player_slot_manager().resolve_owned_player_index(from_steam_id, int(message.get("player_index", -1)))
 	if player_index < 0:
 		return
 	# A remotely confirmed killing blow bypasses the local shovel hit callback.
+	if target.get("current_stats") != null and _handle_mod_protected_hit(target, target.current_stats.health):
+		return
 	var dig_chance = float(message.get("crate_dig_chance", 0.0))
 	if dig_chance > 0 and "crate_dig_chance" in target and player_index >= 0 and player_index < RunData.get_player_count() and _get_player_slot_manager().resolve_owned_player_index(from_steam_id, player_index) == player_index:
 		for weapon in RunData.get_player_weapons(player_index):
@@ -1421,6 +1425,13 @@ func apply_entity_kill_claim(from_steam_id: String, message: Dictionary) -> void
 		target.die(_make_remote_kill_die_args(player_index, damage))
 	else:
 		target.queue_free()
+
+
+func allows_mod_entity_kill_claim(_net_id: String) -> bool:
+	return false
+
+func _handle_mod_protected_hit(_target: Node, _damage: int) -> bool:
+	return false
 
 
 func apply_boss_damage_report(from_steam_id: String, message: Dictionary) -> void:
@@ -1455,6 +1466,8 @@ func apply_boss_damage_report(from_steam_id: String, message: Dictionary) -> voi
 		if current_stats != null:
 			if is_one_shot:
 				damage = max(damage, int(current_stats.health))
+			if _handle_mod_protected_hit(target, damage):
+				continue
 			current_stats.health = max(0, int(current_stats.health) - damage)
 			if target.has_signal("health_updated"):
 				var max_stats = target.get("max_stats")

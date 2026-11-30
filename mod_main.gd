@@ -4,20 +4,27 @@ const MOD_DIR = "wushuangabao-BrotatoOnlineFriends"
 const LOG_NAME = "wushuangabao-BrotatoOnlineFriends"
 
 var mod_dir_path = ""
+var capybara_active = false
 
 
 func _init() -> void:
 	mod_dir_path = ModLoaderMod.get_unpacked_dir().plus_file(MOD_DIR)
+	var capybara = ModLoaderStore.mod_data.get("Dbear-Capybara")
+	capybara_active = capybara != null and capybara.is_active and capybara.is_loadable
+	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/character_selection_online.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/item_service_session_content.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/gpe_layout.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/dig_sites.gd"))
-	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/enemy_evolution.gd"))
+	if not capybara_active:
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/enemy_evolution.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/long_description_input.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/wave_mutations.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/movement_rewards.gd"))
 	_install_player_local_outline_extension()
 	_install_main_safe_pool_exit_extension()
 	_install_entity_spawner_online_player_count_guard_extension()
+	if capybara_active:
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_pet_spawner.gd"))
 	_install_follow_target_safe_parent_extension()
 	_install_player_safe_room_cleanup_extension()
 	_install_player_projectile_safe_speed_extension()
@@ -131,6 +138,64 @@ func _install_player_local_outline_extension() -> void:
 	else:
 		pass
 
+func _enter_tree() -> void:
+	# Loading Evolution while ModLoader sorts the extensions caches the vanilla
+	# Enemy/Boss scripts before Capybara installs its Enemy extension in retail.
+	if capybara_active:
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/enemy_evolution.gd"))
+		_update_cached_scene_script("res://effect_behaviors/scenes/evolution_scene_effect_behavior")
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_blue_whale.gd"))
+		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/pets/blue_whale/blue_whale")
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_kill_counter.gd"))
+		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/killed_enemies_counter/enemies_killed_counter")
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_tower.gd"))
+		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/zones/saint_world_zone/enemies/demon_suppression_tower/demon_suppression_tower")
+		var zone = "res://mods-unpacked/Dbear-Capybara/contents/zones/saint_world_zone/"
+		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_charge_drops.gd"))
+		_update_cached_scene_script("res://items/consumables/consumable")
+		var encounters = {
+			"horned_demon_wolf": "enemies/horned_demon_wolf/horned_demon_wolf",
+			"bamboo_hat_folk": "enemies/bamboo_hat_folk/bamboo_hat_folk",
+			"sky_lantern": "enemies/sky_lantern/sky_lantern",
+			"scorpion": "elites/demon_scorpion/demon_scorpion",
+			"peach": "enemies/peach_blossom_spirit/peach_blossom_spirit",
+			"mussel": "enemies/freshwater_mussel/freshwater_mussel",
+			"ghost_tiger": "enemies/ghost_tiger/ghost_tiger",
+			"bone_armored_ghost_tiger": "enemies/bone_armored_ghost_tiger/bone_armored_ghost_tiger",
+			"baxia": "elites/baxia/baxia",
+			"toad": "enemies/toad/toad",
+			"golden_toad": "enemies/golden_toad/golden_toad",
+			"taotie": "elites/taotie/taotie",
+			"furnace": "000_all/treasure_basin/treasure_basin",
+			"golden_core": "000_all/treasure_basin/treasure_basin_level_loot",
+			"yinglong": "bosses/yinglong/yinglong",
+			"hanba": "bosses/hanba/hanba"
+		}
+		for kind in encounters:
+			ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_" + kind + ".gd"))
+			_update_cached_scene_script(zone + encounters[kind])
+		for weapon in ["blood_sword","calorie_gatling"]:
+			ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_" + weapon + ".gd"))
+			_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/weapons/" + weapon + "/" + weapon)
+
+func _update_cached_scene_script(base_path: String) -> void:
+	# EffectBehaviorData may already hold this PackedScene. Update its script
+	# reference in place so existing holders retain their settings and resources.
+	var path = base_path + ".tscn"
+	if not ResourceLoader.has_cached(path):
+		return
+	var packed = load(path)
+	var extension = load(base_path + ".gd")
+	var bundled = packed.get("_bundled")
+	var previous = extension.get_base_script()
+	while previous != null:
+		var index = bundled.variants.find(previous)
+		if index >= 0:
+			bundled.variants[index] = extension
+			packed.set("_bundled", bundled)
+			return
+		previous = previous.get_base_script()
+
 func _ready() -> void:
 
 	# 子弹、命中、伤害跳字、死亡表现逐步改为 Host presentation event 驱动。
@@ -151,7 +216,7 @@ func _ready() -> void:
 	_add_runtime_locator()
 	_add_online_mod_settings_manager()
 	_add_net_id_registry()
-	_add_script_node("BrotatoOnlineMovementRewards", "scripts/movement_rewards.gd", true)
+	_add_script_node("BrotatoOnlineMovementRewards", "scripts/capybara_pickup_rewards.gd" if capybara_active else "scripts/movement_rewards.gd", true)
 	_add_state_snapshot()
 	_add_battle_replica_manager()
 	_add_brotato_online_api()
@@ -195,7 +260,7 @@ func _add_upgrade_runtime_sync() -> void:
 func _add_menu_sync_manager() -> void:
 	_add_script_node(
 		"BrotatoOnlineMenuSyncManager",
-		"scripts/menu_sync_manager.gd",
+		"scripts/capybara_menu_sync.gd" if capybara_active else "scripts/menu_sync_manager.gd",
 		true
 	)
 
@@ -292,7 +357,7 @@ func _add_net_id_registry() -> void:
 func _add_state_snapshot() -> void:
 	_add_script_node(
 		"BrotatoOnlineStateSnapshot",
-		"scripts/state_snapshot.gd",
+		"scripts/capybara_snapshot.gd" if capybara_active else "scripts/state_snapshot.gd",
 		false
 	)
 
@@ -301,7 +366,7 @@ func _add_battle_replica_manager() -> void:
 	# Enemy/tree replicas are local combat targets for the owning player; Host remains authoritative for final death/drop state.
 	_add_script_node(
 		"BrotatoOnlineBattleReplicaManager",
-		"scripts/battle_replica_manager.gd",
+		"scripts/capybara_replicas.gd" if capybara_active else "scripts/battle_replica_manager.gd",
 		false
 	)
 

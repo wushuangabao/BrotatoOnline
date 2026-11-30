@@ -2875,6 +2875,14 @@ func _sync_host_pending_progression_queues(main: Node, players: Array) -> void:
 		var player_index = int(player_state.get("player_index", -1))
 		if player_index < 0:
 			continue
+		if player_state.has("capybara_crystal_pending") and main.has_method("capybara_queue_crystal_upgrade") and player_index < main.capybara_crystal_upgrades_pending.size():
+			var count = max(0, int(player_state.capybara_crystal_pending))
+			var previous = int(main.capybara_crystal_upgrades_pending[player_index])
+			main.capybara_crystal_upgrades_pending[player_index] = count
+			for _i in range(previous, count):
+				main.capybara_add_crystal_upgrade_icon(player_index)
+			for _i in range(count, previous):
+				main.capybara_remove_crystal_upgrade_icon(player_index)
 
 		# Combat snapshots are intentionally count-only. Keep local process queues intact
 		# and repair only the small HUD lists when their displayed counters diverge.
@@ -3053,7 +3061,8 @@ func _clear_ui_item_list(list_node: Node) -> void:
 	if list_node.get("_elements") != null:
 		list_node.set("_elements", [])
 	for child in list_node.get_children():
-		if child is Node:
+		# Capybara keeps its crystal markers outside the vanilla _elements list.
+		if child is Node and not child.has_meta("capybara_crystal_upgrade_visual"):
 			list_node.remove_child(child)
 			child.queue_free()
 
@@ -3266,7 +3275,7 @@ func _process_battle_events(snapshot: Dictionary, server_time_msec: int, now: in
 			if net_id == "":
 				continue
 			var category = str(event.get("category", _host_entity_category.get(net_id, "")))
-			if not _should_sync_remote_death_for_category(category):
+			if not _should_sync_remote_death_for_category(category, net_id):
 				continue
 			var pos = _dict_to_vec2(event.get("pos", {}))
 			var event_server_time = int(event.get("server_time_msec", server_time_msec))
@@ -3301,7 +3310,7 @@ func _handle_host_removed_entity(id: String, now: int, source: String) -> void:
 
 func _schedule_or_remove_remote_death(id: String, source: String, now: int) -> void:
 	var category = str(_host_entity_category.get(id, ""))
-	if _is_combat_death_category(category) and _host_entities.has(id) and _should_sync_remote_death_for_category(category):
+	if _is_combat_death_category(category) and _host_entities.has(id) and _should_sync_remote_death_for_category(category, id):
 		var pos = _get_node_global_pos(_host_entities[id]) if _is_valid_node(_host_entities[id]) else _host_entity_targets.get(id, Vector2.ZERO)
 		_schedule_remote_death(id, category, pos, now + DEATH_VISUAL_DELAY_MSEC, source)
 	else:
@@ -3314,7 +3323,7 @@ func _schedule_remote_death(id: String, category: String, pos: Vector2, remove_a
 		return
 	if category == "":
 		category = str(_host_entity_category.get(id, ""))
-	if not _is_combat_death_category(category) or not _should_sync_remote_death_for_category(category):
+	if not _is_combat_death_category(category) or not _should_sync_remote_death_for_category(category, id):
 		return
 	if _locally_killed_until.has(id):
 		_remove_host_entity(id, false)
@@ -3795,7 +3804,7 @@ func _is_looter_net_id(net_id: String) -> bool:
 	return _is_looter_entity(_host_entities.get(net_id, null))
 
 
-func _should_sync_remote_death_for_category(category: String) -> bool:
+func _should_sync_remote_death_for_category(category: String, _net_id: String = "") -> bool:
 	if not _is_combat_death_category(category):
 		return false
 	# Broad death synchronization stays disabled by default. Bosses/elites keep their
@@ -3809,7 +3818,7 @@ func _host_state_marks_synced_entity_dead(state: Dictionary, category: String = 
 		return false
 	if category == "":
 		category = str(state.get("category", ""))
-	if not _should_sync_remote_death_for_category(category):
+	if not _should_sync_remote_death_for_category(category, str(state.get("net_id", ""))):
 		return false
 	if bool(state.get("dead", false)):
 		return true

@@ -341,6 +341,14 @@ func bo_ready_for_host_shop() -> bool:
 		_on_WaveTimer_timeout()
 	return _bo_wave_effects_started and bool(get_meta("bo_wave_run_data_settled", false)) and _harvesting_timer.is_stopped()
 
+func on_upgrade_selected(upgrade_data: UpgradeData, upgrade: UpgradesUI.UpgradeToProcess) -> void:
+	var ui = _coop_upgrades_ui if RunData.is_coop_run else _upgrades_ui
+	if is_instance_valid(ui) and ui.get("capybara_processing_crystal") and _brotato_online_is_online_session_active() and _brotato_online_is_game_host():
+		# Even rejecting a crystal can grant Capybara-specific effects. Include
+		# the native outcome in the host's authoritative shop inventory.
+		RunData.players_data[upgrade.player_index].set_meta("bo_wave_inventory_changed", RunData.current_wave)
+	.on_upgrade_selected(upgrade_data, upgrade)
+
 func _on_HarvestingTimer_timeout() -> void:
 	if _brotato_online_is_online_session_active():
 		if _bo_harvesting_applied:
@@ -879,6 +887,8 @@ func spawn_consumables(unit: Unit) -> void:
 	consumable.consumable_data = consumable_to_spawn
 	consumable.set_texture(consumable_to_spawn.icon)
 	var push_back_destination: Vector2 = _brotato_online_get_prerolled_push_destination(pos, drop_result)
+	if consumable.has_method("friends_set_drop_source"):
+		consumable.friends_set_drop_source(str(drop_result.get("net_id", "")))
 	consumable.drop(pos, 0, push_back_destination)
 	_consumables.push_back(consumable)
 

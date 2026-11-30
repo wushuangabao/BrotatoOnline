@@ -2835,6 +2835,18 @@ func _handle_run_page_action_sync(from_steam_id: String, message: Dictionary) ->
 	message["player_index"] = owned_index
 	message["origin_steam_id"] = from_steam_id
 	var menu_sync_host = _get_menu_sync_manager()
+	if incoming_action_type == "item_box_inventory_repair":
+		var scene = get_tree().current_scene
+		if scene == null or int(message.get("current_wave", -1)) != RunData.current_wave:
+			return
+		var key = "bo_crate_result_" + str(int(message.get("requested_player_index", -1)))
+		if scene.has_meta(key):
+			var full = scene.get_meta(key).duplicate()
+			if int(full.shop_state_revision) >= int(message.get("shop_state_revision", 0)):
+				_local_run_page_action_seq += 1
+				full["action_id"] = _self_steam_id + ":" + str(_local_run_page_action_seq)
+				_send_p2p_json(from_steam_id, full, true)
+		return
 	if incoming_action_type == "shop_owner_state":
 		var owner_state = message.get("owner_state", {})
 		if menu_sync_host == null or typeof(owner_state) != TYPE_DICTIONARY:
@@ -2869,6 +2881,10 @@ func _handle_run_page_action_sync(from_steam_id: String, message: Dictionary) ->
 			# resolved_item is only an internal Host helper for building state_after.
 			# Do not echo it back, or a tiny action can become a large packet.
 			message.erase("resolved_item")
+			if incoming_action_type in ["item_box_take", "item_box_discard", "item_box_ban"]:
+				var reply = {"msg_type": "run_page_action_sync", "action_type": incoming_action_type, "player_index": owned_index, "origin_steam_id": from_steam_id, "screen": "progression_item_box", "action_id": message.get("action_id", ""), "host_state_after": corrected_state}
+				_broadcast_run_page_action_sync(reply)
+				return
 			var state_for_action = corrected_state.duplicate(true)
 			var all_states = state_for_action.get("all_player_states", [])
 			if typeof(all_states) == TYPE_ARRAY and not all_states.empty():
@@ -2938,11 +2954,19 @@ func _broadcast_run_page_action_sync(message: Dictionary, except_steam_id: Strin
 		message = message.duplicate()
 		message.erase("host_state_after")
 		message.erase("state_after")
+	var crate_delta = {}
+	if message.get("action_type", "") == "item_box_item_added" and get_tree().current_scene != null:
+		get_tree().current_scene.set_meta("bo_crate_result_" + str(message.player_index), message)
 	for peer_key_value in _get_remote_ids_for_host_sync():
 		var steam_id = str(peer_key_value)
 		if steam_id == "" or steam_id == _self_steam_id:
 			continue
 		if except_steam_id != "" and steam_id == except_steam_id:
+			continue
+		if message.get("action_type", "") == "item_box_item_added" and bool(_connection_by_peer_key.get(steam_id, {}).get("compact_transition", false)):
+			if crate_delta.empty():
+				crate_delta = _get_menu_sync_manager().build_crate_inventory_delta(message)
+			_send_p2p_json(steam_id, crate_delta, true)
 			continue
 		_send_p2p_json(steam_id, message, true)
 
@@ -4252,14 +4276,15 @@ func _handle_p2p_message(from_steam_id: String, message: Dictionary) -> void:
 		return
 
 	if msg_type == "entity_kill_claim":
-		var claim_category = str(message.get("category", ""))
-		if not ENABLE_DEATH_REPORT_MESSAGES and not (ENABLE_BOSS_ELITE_DEATH_REPORT_MESSAGES and (claim_category == "boss" or claim_category == "elite")):
-			return
 		if not _is_game_host():
 			return
-		_ensure_host_coop_slot_for_remote(from_steam_id)
 		var snapshot_manager_kill = _get_state_snapshot_manager()
 		if snapshot_manager_kill != null and snapshot_manager_kill.has_method("apply_entity_kill_claim"):
+			var claim_category = str(message.get("category", ""))
+			if not ENABLE_DEATH_REPORT_MESSAGES and not (ENABLE_BOSS_ELITE_DEATH_REPORT_MESSAGES and claim_category in ["boss", "elite"]):
+				if not snapshot_manager_kill.allows_mod_entity_kill_claim(str(message.get("net_id", ""))):
+					return
+			_ensure_host_coop_slot_for_remote(from_steam_id)
 			snapshot_manager_kill.apply_entity_kill_claim(from_steam_id, message)
 		return
 
@@ -5602,9 +5627,9 @@ func request_synced_shop_game_start(shop, player_index: int, run_config: Diction
 	var start_run_config = {}
 	if typeof(run_config) == TYPE_DICTIONARY:
 		start_run_config = run_config.duplicate(true)
-	if start_run_config.empty():
+	if start_run_config.empty() and _get_menu_sync_manager() == null:
 		start_run_config = _build_game_start_run_config(difficulty_value)
-	elif should_force_full_item_list_for_next_scene_sync() and not bool(start_run_config.get("full_item_list_for_scene_sync", false)):
+	elif not start_run_config.empty() and should_force_full_item_list_for_next_scene_sync() and not bool(start_run_config.get("full_item_list_for_scene_sync", false)):
 		# MenuSync may have built this shop-start config before SteamLobby knew a fresh
 		# client needed a held-item baseline. Rebuild with forced compact items.
 		start_run_config = _build_game_start_run_config(difficulty_value, false, true)
@@ -5655,7 +5680,7 @@ func request_synced_shop_game_start(shop, player_index: int, run_config: Diction
 		"difficulty": difficulty_value,
 		"host_prepare_msec": now,
 		"scene_path": MenuData.game_scene,
-		"run_config": start_run_config
+		"zone_sync": _extract_zone_sync_state(start_run_config)
 	}
 	for steam_id_value in remote_ids:
 		var steam_id = str(steam_id_value)
@@ -5829,6 +5854,7 @@ func _handle_game_start_prepare_from_host(message: Dictionary) -> void:
 	}
 	if start_kind == "shop":
 		ack["shop_owner_states"] = owner_states
+	ack["compact_transition"] = true
 	send_menu_message_to_host(ack)
 
 
@@ -5852,6 +5878,9 @@ func _handle_game_start_time_ack(from_steam_id: String, message: Dictionary) -> 
 			if _get_slot_manager().resolve_owned_player_index(from_steam_id, index) != index or not owner_menu._get_trusted_shop_sync().accept(index, state):
 				return
 	var ack = message.duplicate(true)
+	if _connection_by_peer_key.has(from_steam_id):
+		_connection_by_peer_key[from_steam_id]["compact_transition"] = bool(ack.get("compact_transition", false))
+	ack.erase("shop_owner_states")
 	ack["host_ack_msec"] = OS.get_ticks_msec()
 	_host_game_start_ack_by_steam_id[from_steam_id] = ack
 
@@ -5860,6 +5889,10 @@ func _handle_client_game_scene_ready(from_steam_id: String, message: Dictionary)
 	var start_id = int(message.get("start_id", 0))
 	var commit = _host_unconfirmed_game_start_by_peer.get(from_steam_id, {})
 	if start_id <= 0 or start_id != int(commit.get("start_id", -1)):
+		return
+	if bool(message.get("request_commit", false)):
+		_send_p2p_json(from_steam_id, commit, true)
+		_host_game_start_recovery_sent_msec[from_steam_id] = OS.get_ticks_msec()
 		return
 	_host_unconfirmed_game_start_by_peer.erase(from_steam_id)
 	_host_game_start_recovery_sent_msec.erase(from_steam_id)
@@ -5893,7 +5926,10 @@ func _poll_host_game_start_recovery() -> void:
 		if _has_pending_p2p_send_for_target_channel(peer, _get_p2p_channel_for_message_type("game_start_commit")):
 			continue
 		_host_game_start_recovery_sent_msec[peer] = now
-		_send_p2p_json(peer, commit, true)
+		if bool(commit.get("receipt_probe_supported", false)):
+			_send_p2p_json(peer, {"msg_type": "game_start_commit", "start_id": current_id, "probe_only": true}, true)
+		else:
+			_send_p2p_json(peer, commit, true)
 	if pending_id > 0 or _is_host_retry_battle_send_warmup_blocked():
 		return
 	for peer in _host_pending_battle_catchup_by_peer.keys():
@@ -5942,7 +5978,7 @@ func _poll_host_game_start_sync() -> void:
 				if _host_game_start_ack_by_steam_id.has(str(peer)) or not _get_remote_ids_for_host_sync().has(str(peer)):
 					continue
 				waiting = true
-				_send_p2p_json(str(peer), {"msg_type": "game_start_prepare", "start_id": _pending_host_game_start.start_id, "start_kind": "shop", "host_prepare_msec": _pending_host_game_start.host_prepare_msec, "difficulty": _pending_host_game_start.difficulty, "scene_path": MenuData.game_scene, "run_config": _pending_host_game_start.run_config}, true)
+				_send_p2p_json(str(peer), {"msg_type": "game_start_prepare", "start_id": _pending_host_game_start.start_id, "start_kind": "shop", "host_prepare_msec": _pending_host_game_start.host_prepare_msec, "difficulty": _pending_host_game_start.difficulty, "scene_path": MenuData.game_scene, "zone_sync": _extract_zone_sync_state(_pending_host_game_start.run_config)}, true)
 			if waiting:
 				_pending_host_game_start["ack_deadline_msec"] = now + GAME_START_ACK_TIMEOUT_MSEC
 				return
@@ -6000,6 +6036,7 @@ func _commit_host_game_start(reason: String) -> void:
 	if typeof(remote_ids) != TYPE_ARRAY:
 		remote_ids = []
 
+	var packed_config = null
 	for id_value in remote_ids:
 		var steam_id = str(id_value)
 		if steam_id == "" or steam_id == _self_steam_id:
@@ -6035,12 +6072,31 @@ func _commit_host_game_start(reason: String) -> void:
 			"offset_est_msec": offset_est,
 			"reason": reason
 		}
-		_host_unconfirmed_game_start_by_peer[steam_id] = commit.duplicate(true)
+		if bool(_host_game_start_ack_by_steam_id.get(steam_id, {}).get("compact_transition", false)):
+			commit["receipt_probe_supported"] = true
+			if packed_config == null:
+				packed_config = _pack_game_start_config(run_config)
+			if not packed_config.empty():
+				commit.erase("run_config")
+				commit["packed_config"] = packed_config
+		_host_unconfirmed_game_start_by_peer[steam_id] = commit
 		_host_game_start_recovery_sent_msec[steam_id] = now
 		var commit_send_ok = _send_p2p_json(steam_id, commit, true)
 		if commit_send_ok and bool(run_config.get("full_item_list_for_scene_sync", false)):
 			_clear_full_item_list_scene_sync_requirement_for_client(steam_id)
 
+
+
+const MAX_PACKED_START_CONFIG_BYTES = 4194304
+
+func _pack_game_start_config(config: Dictionary) -> Dictionary:
+	var raw = to_json(config).to_utf8()
+	if raw.size() < 8192 or raw.size() > MAX_PACKED_START_CONFIG_BYTES:
+		return {}
+	var compressed = raw.compress(File.COMPRESSION_DEFLATE)
+	if compressed.empty() or compressed.size() * 4 >= raw.size() * 3:
+		return {}
+	return {"size": raw.size(), "data": Marshalls.raw_to_base64(compressed)}
 
 
 func _handle_game_start_commit_from_host(message: Dictionary) -> void:
@@ -6055,6 +6111,25 @@ func _handle_game_start_commit_from_host(message: Dictionary) -> void:
 		return
 	if int(_pending_client_game_start_commit.get("start_id", 0)) == incoming_start_id or int(_pending_client_game_start_deferred_commit.get("start_id", 0)) == incoming_start_id or _pending_client_game_scene_ready_start_id == incoming_start_id:
 		return
+	if bool(message.get("probe_only", false)):
+		send_menu_message_to_host({"msg_type": "client_game_scene_ready", "start_id": incoming_start_id, "request_commit": true})
+		return
+	if message.has("packed_config"):
+		var packed = message.packed_config
+		if typeof(packed) != TYPE_DICTIONARY:
+			return
+		var size = int(packed.get("size", 0))
+		if size <= 0 or size > MAX_PACKED_START_CONFIG_BYTES:
+			return
+		var raw = Marshalls.base64_to_raw(str(packed.get("data", ""))).decompress(size, File.COMPRESSION_DEFLATE)
+		if raw.size() != size:
+			return
+		var result = JSON.parse(raw.get_string_from_utf8())
+		if result.error != OK or typeof(result.result) != TYPE_DICTIONARY:
+			return
+		message = message.duplicate()
+		message.erase("packed_config")
+		message["run_config"] = result.result
 	_stop_client_hello_retry("game_start_commit")
 	_apply_host_zone_sync_for_client(message, "game_start_commit")
 	_online_flow_started = true
@@ -6619,7 +6694,7 @@ func _make_battle_snapshot_wire_message(snapshot: Dictionary) -> Dictionary:
 	# creation/removal/death/birth-warning events. Keep this packet small and never
 	# repeat active birth markers here; repeating them every 120ms bloats reliable
 	# queues and can make Steam P2P stall on later waves.
-	return {
+	var message = {
 		"msg_type": "battle_snapshot",
 		"compact": true,
 		"phase": str(snapshot.get("phase", "B13_compact_unreliable_state")),
@@ -6640,6 +6715,9 @@ func _make_battle_snapshot_wire_message(snapshot: Dictionary) -> Dictionary:
 		"terrain": snapshot.get("terrain", {}),
 		"pr": _make_wire_progression_state(snapshot)
 	}
+	if snapshot.has("capybara"):
+		message["capybara"] = snapshot.capybara
+	return message
 
 
 func _compact_players(snapshot: Dictionary) -> Array:
@@ -6829,6 +6907,11 @@ func _make_wire_entity_state(entity: Dictionary, legacy_enemy: bool) -> Dictiona
 		result["charmed_by"] = int(entity.get("charmed_by", -1))
 		result["source_net_id"] = str(entity.get("source_net_id", ""))
 		result["stats_path"] = str(entity.get("stats_path", ""))
+		if entity.has("tower_damaged"):
+			result["tower_damaged"] = entity.tower_damaged
+		if entity.has("tower_tint"):
+			result["tower_tint"] = entity.tower_tint
+			result["tower_summon"] = entity.tower_summon
 		# Structure/pet/odd spawn data is needed by the Client spawner.
 		# Keep both the original data_path and the runtime spawn_data payload:
 		# cursed structure/pet resources are duplicated at runtime, so data_path
@@ -6880,6 +6963,8 @@ func _expand_compact_battle_snapshot(message: Dictionary) -> Dictionary:
 		"prune_missing": false
 	}
 
+	if message.has("capybara"):
+		expanded["capybara"] = message.capybara
 	var packed_players = message.get("p", [])
 	if typeof(packed_players) == TYPE_ARRAY:
 		for row in packed_players:

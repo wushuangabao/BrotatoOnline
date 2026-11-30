@@ -1,7 +1,7 @@
 param([Parameter(Mandatory = $true)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
-$manifest = Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw | ConvertFrom-Json
+$manifest = Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Encoding UTF8 -Raw | ConvertFrom-Json
 $modId = "$($manifest.namespace)-$($manifest.name)"
 $version = $manifest.version_number
 if ($modId -ne 'wushuangabao-BrotatoOnlineFriends' -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected Mod ID or version.' }

@@ -1,10 +1,8 @@
 [h1]Brotato Online Friends[/h1]
 
-This Mod is an unofficial, independently maintained fork of Brotato Online by six666, supporting Steam and LAN multiplayer. It focuses on improving shop actions, weapon upgrades, retries and wave settlement, and allows multiple local players to join from one client.
+An independent fork of six666's Brotato Online for friends playing over Steam or LAN.
 
-Designed for cooperative play between trusted friends, rather than anti-cheat enforcement. More responsive client actions and more reliable synchronization.
-
-[b]Current version:[/b] 6.8.7
+[b]Current version:[/b] 6.8.10
 [b]Game version targeted by this update:[/b] 1.2.0.4
 [b]Original author:[/b] six666
 [b]Fork maintainer:[/b] wushuangabao
@@ -14,37 +12,37 @@ Designed for cooperative play between trusted friends, rather than anti-cheat en
 
 [list]
 [*][b]Immediate personal shop actions[/b]
-Purchases, rerolls, locks, weapon combinations, recycling, dismantling and mechanization execute locally, then synchronize their results, reducing delays caused by waiting for host replies.
+Buy, reroll, lock, combine, recycle, dismantle or mechanize locally. The host receives the result.
 
 [*][b]Multiple players on one client[/b]
-Clients support multiple input devices: keyboard/mouse plus controllers, or multiple controllers. For example, one host player plus two client players, or two players on each side.
+Share one client using keyboard/mouse and controllers, or several controllers.
 
 [*][b]Complete personal-state synchronization before combat[/b]
-Prevents entering combat before the final purchase or upgrade has synchronized.
+Your final purchase or upgrade carries into combat.
 
 [*][b]More reliable retries and battle entry[/b]
-Fixes clients failing to re-enter combat after retrying a failed wave, and lets late clients automatically enter after the host starts.
+Clients can re-enter a failed wave on retry and catch up after a late start.
 
 [*][b]Client rewards and statistics[/b]
-Fixes lost in-run rewards for characters such as Hiker. Display-only character statistics are synchronized at the end of each wave.
+Characters such as Hiker keep their rewards. Display statistics sync at wave end.
 
 [*][b]Equipment effects and linked statistics[/b]
-Synchronizes effects after weapon purchases, combinations and recycling, preventing lingering structure bonuses. Preserves nested effect data such as flame turrets for vanilla characters and Mods using native effects.
+Buying, combining and recycling update linked stats and clear expired structure bonuses. Nested effects such as flame turrets retain their data.
 
 [*][b]Consistent crate rewards and mutations[/b]
-The host applies crate rewards and synchronizes the resulting items, mutations, tumor and evolution. Clients do not reroll mutations, and weapon combinations from crates synchronize correctly when all weapon slots are occupied.
+The host settles crate mutations, tumors, evolution and full-slot weapon merges once for both peers.
 
 [*][b]Full-health pickups respect the wave limit[/b]
-Remote full-health pickups grant only the remaining allowance for the wave. Attributes, item tracking and wave counters use the same actual gain, preventing excess rewards.
+Full-health pickups credit stats, tracking and counters up to the remaining wave allowance.
 
 [*][b]Complete local wave settlement[/b]
-When the host reaches the shop first, clients finish local settlement before synchronizing the scene transition, preserving local callbacks and progress records.
+Clients finish local callbacks and record progress even when the host reaches the shop first.
 [/list]
 
 [h2]How to Use[/h2]
 
 [list]
-[*]Disable other multiplayer Mods. The host and every client should subscribe to the same 6.8.7 version. Fully exit and restart the game after updating.
+[*]Disable other multiplayer Mods. The host and every client should subscribe to the same 6.8.10 version. Fully exit and restart the game after updating.
 [*]Join the same room through a Steam lobby or LAN.
 [*]To add local players on a client, hold the join button on each additional device while on the character selection screen.
 [*]Additional players can join only before the run starts. The room supports four players total.
@@ -98,6 +96,12 @@ Fixes clients rerolling crate mutations and remote full-health pickups exceeding
 When one client leaves a LAN room, the other players stay connected. Fixed inflated latency readings in the LAN room list.
 [*][b]6.8.7 | Brotato 1.2.0.4[/b]
 Clients now receive equipment stat bonuses when buying items. Recycling a weapon now shares its fog protection with the team for the next wave. Pending LAN messages skip disconnected players.
+[*][b]6.8.8 | Dbear-Capybara 2.1.1 co-op support[/b]
+Each player can accept or decline wave-end crystallization. Special pets, Soul Flag summons and Zhao Zilong's weapon refinement keep their owners and carry rewards into the next wave. Tower damage and destruction, Prism Tower energy and XP, and both toads' projectile reflections follow the host's results. Changing item sets refreshes character selection on both peers.
+[*][b]6.8.9 | Attack warnings, pickup rewards and co-op menus[/b]
+Client hits charge and ignite lantern enemies. Both peers see the explosion warning and the lantern disappears after detonation. Yinglong's projectiles and the Ghost Tigers' charges follow the host's aim. Rice and Piggy Burger rewards go to the player who picked them up. Fixed clients getting stuck between upgrades and crystal choices, shop focus after combining weapons, and seat assignment for a second local player on a client.
+[*][b]6.8.10 | Late-wave crates and faster battle entry[/b]
+Each crate decision returns the current offer and remaining counts. Taking a reward syncs the result after it enters the inventory, with a full correction if inventories disagree. Leaving the shop sends only outstanding personal edits. Compressed battle settings and small readiness checks reduce the time clients miss at the start of a wave on slow connections.
 [/list]
 
 [h2]Credits and Source[/h2]
