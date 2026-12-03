@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath $ProjectPath).Path
 $repo = Split-Path -Parent $PSScriptRoot
-$output = Join-Path $project ('evidence/selection-' + $Case + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$output = Join-Path (Split-Path -Parent $project) ('logs/selection-' + $Case + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $baselineHashes = @{}
 if ($BaselineArchive) {
@@ -39,16 +39,21 @@ foreach ($file in Get-ChildItem -LiteralPath "$PSScriptRoot/fixtures/Local-Input
     if ($hash -ne (Get-FileHash -LiteralPath "$project/mods-unpacked/Local-InputProbe/$($file.Name)").Hash) { throw "Deploy test fixture $($file.Name) first." }
     "fixture/$($file.Name) SHA256=$hash" | Add-Content (Join-Path $output 'source.txt')
 }
-$versions = @{'wushuangabao-FiveItemShop'='1.1.3';'wushuangabao-NoobsWantToLive'='1.1.0'}
+$versions = if ($BaselineArchive) {
+    @{'wushuangabao-FiveItemShop'='1.1.3';'wushuangabao-NoobsWantToLive'='1.1.0'}
+} else {
+    @{'wushuangabao-FiveItemShop'='1.1.8';'wushuangabao-NoobsWantToLive'='1.1.9'}
+}
 foreach ($id in $versions.Keys) {
     $manifest = Get-Content -Raw -LiteralPath "$project/mods-unpacked/$id/manifest.json" | ConvertFrom-Json
     if ($manifest.version_number -ne $versions[$id]) { throw "Wrong companion Mod version: $id" }
+    "$id version=$($manifest.version_number)" | Add-Content (Join-Path $output 'source.txt')
     Get-ChildItem -LiteralPath "$project/mods-unpacked/$id" -Filter '*.gd' -Recurse -File | ForEach-Object {
         "$id/$($_.Name) SHA256=$((Get-FileHash -LiteralPath $_.FullName).Hash)" | Add-Content (Join-Path $output 'source.txt')
     }
 }
 $modList = @{}
-foreach ($manifestFile in Get-ChildItem -LiteralPath "$project/mods-unpacked" -Filter manifest.json -Recurse -File) {
+foreach ($manifestFile in Get-ChildItem -Path "$project/mods-unpacked/*/manifest.json" -File) {
     $manifest = Get-Content -Raw -LiteralPath $manifestFile.FullName | ConvertFrom-Json
     $id = "$($manifest.namespace)-$($manifest.name)"
     $modList[$id] = @{ is_active = ($id -in @('wushuangabao-BrotatoOnlineFriends','wushuangabao-FiveItemShop','wushuangabao-NoobsWantToLive','Local-InputProbe')); zip_path = '' }
@@ -63,6 +68,8 @@ try {
     try {
         foreach ($role in $roles) {
             New-Item -ItemType Directory -Path "$output/$role/Brotato/logs" -Force | Out-Null
+            # CrashReporter reads the rotated log on its first isolated startup.
+            [IO.File]::WriteAllText("$output/$role/Brotato/logs/godot.log", '')
             @{ current_profile='default'; profiles=@{ default=@{ mod_list=$modList } } } | ConvertTo-Json -Depth 8 | Set-Content "$output/$role/Brotato/mod_user_profiles.json" -Encoding utf8
             $env:APPDATA = "$output/$role"
             $env:FRIENDS_PROBE_CASE = $Case
@@ -70,11 +77,14 @@ try {
             $env:FRIENDS_PROBE_DIR = $output
             $arguments = '--path "{0}" --enable-mods --no-window --audio-driver Dummy res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/tests/{1}.tscn' -f $project,$scene
             $processes[$role] = Start-Process $Godot -ArgumentList $arguments -WorkingDirectory $project -WindowStyle Hidden -PassThru -RedirectStandardOutput "$output/$role.stdout.log" -RedirectStandardError "$output/$role.stderr.log"
+            $null = $processes[$role].Handle
         }
     } finally {
         foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key,$previous[$key],'Process') }
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    # Allow cold loading of the current project in up to three independent engines.
+    # The LAN fixture starts its shorter scenario watchdog after all peers boot.
+    $deadline = [DateTime]::UtcNow.AddMinutes(10)
     while (@($processes.Values | Where-Object { -not $_.HasExited }).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     foreach ($role in $roles) {
         $process = $processes[$role]

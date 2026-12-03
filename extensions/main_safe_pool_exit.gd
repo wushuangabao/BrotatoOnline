@@ -425,7 +425,7 @@ func _brotato_online_discard_client_end_wave_pickups(reason: String) -> void:
 
 func clean_up_room() -> void:
 	if _brotato_online_is_online_session_active():
-		if _brotato_online_is_game_host() and "primal_dread" in ProgressData.active_update_data:
+		if _brotato_online_is_game_host() and ProgressData.is_evolution_active():
 			if _bo_closed:
 				return
 			_bo_closed = true
@@ -757,7 +757,7 @@ func brotato_online_preroll_drop_for_unit(unit: Node, net_id: String = "", categ
 		prediction_counted = true
 	var result = _brotato_online_serialize_consumable_drop(consumable_data, bool(rolled.get("from_enemy_fruit_effect", false)), forced_box_roll, prediction_counted, unit)
 	result["dig_roll"] = randf()
-	if unit is Enemy and "primal_dread" in ProgressData.active_update_data:
+	if unit is Enemy and ProgressData.is_evolution_active():
 		var dlc = ItemService.get_dlc_data_by_id("primal_dread")
 		if dlc != null:
 			var reward = ""
@@ -855,7 +855,9 @@ func spawn_consumables(unit: Unit) -> void:
 	if drop_result.empty():
 		return
 	var consumable_to_spawn = null
-	if "crate_dig_chance" in unit and unit.crate_dig_chance > 0 and not unit.stats.always_drop_consumables and float(drop_result.get("dig_roll", 1.0)) < unit.crate_dig_chance / (1.0 + _items_spawned_this_wave):
+	if "crate_dig_chance" in unit and unit.crate_dig_chance > 0 and not unit.stats.always_drop_consumables and float(drop_result.get("dig_roll", 1.0)) < unit.crate_dig_chance:
+		if is_instance_valid(unit.crate_dig_weapon):
+			unit.crate_dig_weapon.emit_signal("tracked_value_updated", 1)
 		consumable_to_spawn = ItemService.get_consumable_for_tier(Tier.UNCOMMON)
 		drop_result = drop_result.duplicate()
 		drop_result["from_enemy_fruit_effect"] = false
@@ -1097,24 +1099,18 @@ var _bo_outbox = []
 var _bo_flush_scheduled = false
 var _bo_closed = false
 var _bo_digs = []
-var _bo_layout_scanned = false
 
 func bo_terrain() -> Dictionary:
-	if not is_instance_valid(_gpe_spawner) or not is_instance_valid(_gpe_container):
+	if not is_instance_valid(_gpe_spawner) or not is_instance_valid(_dig_sites_container):
 		return {}
-	if not _bo_layout_scanned:
-		for child in _gpe_container.get_children():
-			if child is DigSite:
-				_bo_digs.append(child)
-		_bo_layout_scanned = true
 	var rows = []
-	for site in _bo_digs:
-		if is_instance_valid(site):
+	for site in _dig_sites_container.get_children():
+		if site is DigSite:
 			rows.append([int(site.position.x), int(site.position.y), stepify(site.get_progress_ratio(), 0.01), site.dug_up])
 	return {"holes": _gpe_spawner.online_hole_layout, "digs": rows}
 
 func bo_apply_terrain(state: Dictionary) -> void:
-	if state.empty() or not is_instance_valid(_gpe_container) or _cleaning_up:
+	if state.empty() or not is_instance_valid(_dig_sites_container) or _cleaning_up:
 		return
 	_gpe_spawner.apply_online_hole_layout(str(state.get("holes", "")))
 	var rows = state.get("digs", [])
@@ -1128,7 +1124,7 @@ func bo_apply_terrain(state: Dictionary) -> void:
 		if created:
 			var site = preload("res://entities/gpe/dig_site/dig_site.tscn").instance()
 			site.position = Vector2(row[0], row[1])
-			_gpe_container.add_child(site)
+			_dig_sites_container.add_child(site)
 			site.set_physics_process(false)
 			site._area.disconnect("body_entered", site, "_on_body_entered")
 			site._area.disconnect("body_exited", site, "_on_body_exited")
@@ -1186,6 +1182,8 @@ func spawn_meca_parts(unit: Unit) -> void:
 		_bo_drop(unit, roll, ItemService.get_dlc_data_by_id("primal_dread").meca_parts_consumable)
 
 func _bo_drop(unit, roll, data) -> void:
+	if not ProgressData.is_evolution_active():
+		return
 	var id = str(roll.get("drop_id", ""))
 	if id == "" or data == null or _bo_closed or _bo_removed.has(id) or _bo_ground.has(id):
 		return

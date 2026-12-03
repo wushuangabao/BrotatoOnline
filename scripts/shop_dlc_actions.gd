@@ -233,7 +233,7 @@ func apply(player_index: int, action: String, message: Dictionary) -> bool:
 	if not manager._is_game_host() or player_index < 0 or player_index >= RunData.get_player_count():
 		return false
 	var shop = manager._find_shop_node()
-	if not manager._is_valid_shop_node(shop) or not RunData.enabled_dlcs.has("primal_dread") or not ProgressData.active_update_data.has("primal_dread"):
+	if not manager._is_valid_shop_node(shop) or not RunData.enabled_dlcs.has("primal_dread") or not ProgressData.is_evolution_active():
 		return false
 	var dlc = ItemService.get_dlc_data_by_id("primal_dread")
 	if dlc == null:

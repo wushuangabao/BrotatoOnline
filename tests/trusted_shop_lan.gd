@@ -86,6 +86,7 @@ func _run():
 		var shop = get_tree().current_scene
 		var sync = menu._get_trusted_shop_sync()
 		var stale_state = sync.snapshot(1)
+		_check(sync.transition_states().empty(), "unmodified owner inventory is omitted from start ACK")
 		var stale_config = JSON.parse(JSON.print(menu._build_run_config_for_scene_sync(true, menu.SHOP_HELD_ITEMS_SYNC_COMPACT, true))).result
 		var card = shop._get_shop_items_container(1)._shop_items[0]
 		_check(card.locked and card.item_data.my_id == "weapon_smg_1", "retained locked offer is initialized")
@@ -105,6 +106,7 @@ func _run():
 		_check(RunData.get_player_weapons(1).size() == 2 and RunData.get_player_weapons(1)[0].my_id == "weapon_pistol_2" and RunData.get_player_weapons(1)[1].my_id == "weapon_smg_1", "combine then buy completes before any host response")
 		var before = JSON.print(_snapshot())
 		menu._apply_shop_player_state_to_ui(shop, stale_state)
+		_check(not sync.transition_states().empty(), "a stale host echo cannot acknowledge new purchases")
 		var previous_visit = stale_state.duplicate(true)
 		previous_visit.shop_owner_epoch = "previous-shop"
 		menu._apply_shop_player_state_to_ui(shop, previous_visit)

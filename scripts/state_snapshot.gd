@@ -400,7 +400,7 @@ func _build_dynamic_entity_state_from_net_id(entity: Node, net_id: String, categ
 	var player_index = _safe_int_from_object(entity, "player_index", -1)
 	var spawn_data = _find_runtime_spawn_data_for_entity(entity, category, scene_path, player_index)
 	var data_path = _get_valid_spawn_data_path(spawn_data, scene_path, category + ":entity:" + str(entity.name))
-	var spawn_data_state = _build_spawn_data_sync_state(spawn_data)
+	var spawn_data_state = _build_spawn_data_sync_state(spawn_data, player_index)
 	var pos = _vec_to_dict(_get_global_pos(entity))
 	_touch_dynamic_entity_tracking(entity, net_id, category, false)
 	_last_entity_pos_by_net_id[net_id] = pos
@@ -491,6 +491,8 @@ func _find_runtime_spawn_data_for_entity(entity: Node, category: String, scene_p
 	if category != "structure" and category != "pet":
 		return null
 
+	if entity is HungryHungryDinosaur:
+		return entity._effect
 	var direct_data = entity.get("data")
 	if _is_runtime_spawn_data_scene_safe(direct_data, scene_path):
 		var direct_path = _get_valid_spawn_data_path(direct_data, scene_path, category + ":entity:" + str(entity.name))
@@ -560,7 +562,7 @@ func _is_spawn_data_cursed(data) -> bool:
 	return data.get("is_cursed") != null and bool(data.get("is_cursed"))
 
 
-func _build_spawn_data_sync_state(data) -> Dictionary:
+func _build_spawn_data_sync_state(data, player_index: int = -1) -> Dictionary:
 	if data == null or not (data is Resource):
 		return {}
 	var result = {
@@ -572,7 +574,13 @@ func _build_spawn_data_sync_state(data) -> Dictionary:
 		result["is_cursed"] = bool(data.get("is_cursed"))
 	if data.get("curse_factor") != null:
 		result["curse_factor"] = float(data.get("curse_factor"))
-	if (bool(result.get("is_cursed", false)) or (data is WeaponData)) and data.has_method("serialize"):
+	if data is HungryHungryDinosaurEffect:
+		# Native per-pet effects have no resource path. Supply the type template
+		# and the exact instance within this owner's pet effects for reconstruction.
+		result.resource_path = "res://items/all/04_primal_dread/hungry_hungry_dinosaur/hungry_hungry_dinosaur_effect_0.tres"
+		if player_index >= 0 and player_index < RunData.get_player_count():
+			result["pet_effect_index"] = RunData.get_player_effect(Keys.stat_pets_hash, player_index).find(data)
+	if (bool(result.get("is_cursed", false)) or data is WeaponData or data is HungryHungryDinosaurEffect) and data.has_method("serialize"):
 		var serialized = data.serialize()
 		if typeof(serialized) == TYPE_DICTIONARY and not serialized.empty():
 			result["serialized_data"] = serialized
@@ -806,7 +814,7 @@ func _build_birth_state(birth: Node, registry: Node, now_msec: int) -> Dictionar
 	var spawn_net_id = str(spawn_net_ids[0])
 	var spawn_data = request.data
 	var data_path = _get_valid_spawn_data_path(spawn_data, scene_path, "birth:" + spawn_category + ":" + net_id)
-	var spawn_data_state = _build_spawn_data_sync_state(spawn_data)
+	var spawn_data_state = _build_spawn_data_sync_state(spawn_data, int(request.player_index))
 
 	var result = {
 		"net_id": net_id,
@@ -1405,11 +1413,23 @@ func apply_entity_kill_claim(from_steam_id: String, message: Dictionary) -> void
 	if target.get("current_stats") != null and _handle_mod_protected_hit(target, target.current_stats.health):
 		return
 	var dig_chance = float(message.get("crate_dig_chance", 0.0))
-	if dig_chance > 0 and "crate_dig_chance" in target and player_index >= 0 and player_index < RunData.get_player_count() and _get_player_slot_manager().resolve_owned_player_index(from_steam_id, player_index) == player_index:
-		for weapon in RunData.get_player_weapons(player_index):
-			for effect in weapon.effects:
-				if effect is CrateDigChanceEffect:
-					target.crate_dig_chance = max(target.crate_dig_chance, min(dig_chance, effect.get_dig_chance()))
+	if dig_chance > 0 and target is Enemy:
+		var locator = _get_runtime_locator()
+		var players = locator.get_players() if locator != null else []
+		var slot = int(message.get("crate_dig_slot", -1))
+		for player in players:
+			if player.player_index != player_index:
+				continue
+			for weapon in player.current_weapons:
+				if not (weapon is ShovelWeapon) or weapon.weapon_pos != slot:
+					continue
+				for effect in weapon.effects:
+					if effect is CrateDigChanceEffect:
+						var chance = min(dig_chance, effect.get_dig_chance())
+						if chance >= target.crate_dig_chance:
+							target.crate_dig_chance = chance
+							target.crate_dig_weapon = weapon
+				break
 	var pos = _dict_to_vec2(message.get("pos", _last_entity_pos_by_net_id.get(net_id, _vec_to_dict(_get_global_pos(target)))))
 	var damage = 1
 	var current_stats = target.get("current_stats")

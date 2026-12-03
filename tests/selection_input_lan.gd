@@ -12,7 +12,6 @@ var checks = 0
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	DebugService.disable_saving = true
-	get_tree().create_timer(55).connect("timeout", self, "_timeout")
 	call_deferred("_run")
 
 func _timeout():
@@ -85,6 +84,12 @@ func _run():
 	menu = get_tree().root.find_node("BrotatoOnlineMenuSyncManager", true, false)
 	var settings = get_tree().root.find_node("BrotatoOnlineModSettingsManager", true, false)
 	settings.set_lan_host_port(59128)
+	# The full 1.2.0.2 project can finish cold loading at different times per peer.
+	var peers = ["host", "client1", "client2"] if probe_case == "three" else ["host", "client1"]
+	_write(role + "-booted", {})
+	for peer in peers:
+		yield(_wait_file(peer + "-booted"), "completed")
+	get_tree().create_timer(55).connect("timeout", self, "_timeout")
 	get_tree().current_scene = null
 	get_tree().change_scene(MenuData.character_selection_scene if role == "host" else MenuData.title_screen_scene)
 	yield(get_tree().create_timer(0.8), "timeout")
@@ -118,7 +123,6 @@ func _run():
 	yield(get_tree().create_timer(1), "timeout")
 	_check_character_ui("four-characters")
 	_dump("four-characters")
-	var peers = ["host", "client1", "client2"] if probe_case == "three" else ["host", "client1"]
 	var expected = [0,1] if role == "host" else [2,3]
 	if probe_case == "late_keyboard":
 		expected = [0,3] if role == "host" else [1,2]

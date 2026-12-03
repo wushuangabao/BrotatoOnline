@@ -59,13 +59,18 @@ func _crate(data, label, host_seed, client_seed):
 	reward.consumable_data = load("res://items/consumables/item_box/item_box_data.tres")
 	seed(host_seed)
 	main._coop_upgrades_ui.emit_signal("item_take_button_pressed", data, reward)
+	yield(get_tree(), "idle_frame")
 	var message = host.messages.back().duplicate(true)
 	message.player_index = 1
 	# Both endpoints have identical starting inventory but deliberately different RNG.
 	seed(client_seed)
 	var expected_rng = randf()
 	seed(client_seed)
-	var applied = client._apply_item_box_item_added(1, message)
+	var delta = host.build_crate_inventory_delta(message)
+	var applied = client._apply_item_box_item_added(1, JSON.parse(JSON.print(delta)).result)
+	if not applied:
+		check(client.messages.back().action_type == "item_box_inventory_repair", label + ": baseline mismatch requested authoritative repair")
+		applied = client._apply_item_box_item_added(1, message)
 	check(applied, label + ": production receiver accepted host callback message")
 	check(randf() == expected_rng, label + ": receiver consumes no random numbers")
 	check(_state(0) == _state(1), label + ": final inventory, effects, evolution and gold agree")
@@ -103,8 +108,8 @@ func _run():
 		yield(get_tree(), "idle_frame")
 	main = get_tree().current_scene
 	var protocol = load("res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/scripts/protocol.gd")
-	check(protocol.is_compatible("6.5.4", ProgressData.VERSION), "new authoritative crate protocol accepts current peer")
-	check(not protocol.is_compatible("6.5.3", ProgressData.VERSION), "old rerolling peer is rejected at handshake")
+	check(protocol.is_compatible(protocol.NETWORK_PROTOCOL_VERSION, ProgressData.VERSION), "new authoritative crate protocol accepts current peer")
+	check(not protocol.is_compatible("6.5.4", ProgressData.VERSION), "old rerolling peer is rejected at handshake")
 	host = load("res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/tests/game_1202_compat_manager.gd").new()
 	client = load("res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/tests/game_1202_compat_manager.gd").new()
 	host.test_host = true
@@ -127,23 +132,23 @@ func _run():
 		RunData.get_player_effects(i)[Keys.stat_evolution_hash] = -10
 		RunData.get_player_effects(i)[Keys.mutate_item_on_equip_chance_hash] = 25
 	var cake = load("res://items/all/00_base_game/cake/cake_data.tres")
-	var first = _crate(cake, "host mutation/client losing seed", 0, 1)
+	var first = yield(_crate(cake, "host mutation/client losing seed", 0, 1), "completed")
 	check(RunData.get_player_effect(Keys.stat_evolution_hash, 0) == -11, "host mutation actually occurred")
-	_crate(cake, "host no mutation/client winning seed", 1, 0)
+	yield(_crate(cake, "host no mutation/client winning seed", 1, 0), "completed")
 	check(RunData.get_player_effect(Keys.stat_evolution_hash, 0) == -11, "host no-mutation result is retained")
-	_crate(cake, "second mutation updates existing tumor", 0, 1)
+	yield(_crate(cake, "second mutation updates existing tumor", 0, 1), "completed")
 	check(RunData.get_player_effect(Keys.stat_evolution_hash, 1) == -12, "tumor growth changes evolution exactly once")
 	var before = _state(1)
 	check(not client._apply_item_box_item_added(1, first) and _state(1) == before, "older crate snapshot cannot roll back newer reward")
 	check(not client._apply_item_box_item_added(1, {"item": client._serialize_item_parent_data(cake)}) and _state(1) == before, "legacy packet cannot re-run random equip")
 	var pistol = load("res://weapons/ranged/pistol/1/pistol_data.tres")
-	_crate(pistol, "weapon reward with free slot", 0, 1)
+	yield(_crate(pistol, "weapon reward with free slot", 0, 1), "completed")
 	for i in 2:
 		while RunData.get_player_weapons(i).size() < 6:
 			RunData.add_weapon(pistol, i)
 	RunData.is_endless_run = true
 	RunData.current_wave = 21
-	_crate(pistol, "weapon reward combines when inventory is full", 0, 1)
+	yield(_crate(pistol, "weapon reward combines when inventory is full", 0, 1), "completed")
 	var transition = host._build_shop_run_data_sync_state(0, true, "incremental_only")
 	check(not transition.run_data.get("items_incremental_only", false) and not transition.run_data.items.empty(), "endless shop transition carries complete inventory if it overtakes crate packet")
 	check(RunData.get_player_weapons(1).size() == 6, "weapon reward respects slot limit")

@@ -67,8 +67,11 @@ func _process(delta):
 	if busy:
 		return
 	var file = File.new()
-	if file.open(folder.plus_file(role + "-command.json"), File.READ) != OK:
-		return
+	var next_command = folder.plus_file("%s-command-%d.json" % [role, command_id + 1])
+	if file.open(next_command, File.READ) != OK:
+		# Other existing probe drivers still publish to a single command file.
+		if file.open(folder.plus_file(role + "-command.json"), File.READ) != OK:
+			return
 	var parsed = JSON.parse(file.get_as_text())
 	file.close()
 	if parsed.error != OK or int(parsed.result.get("id", 0)) <= command_id:

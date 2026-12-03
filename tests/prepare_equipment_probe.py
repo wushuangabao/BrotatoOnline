@@ -12,7 +12,7 @@ for existing in mods.glob('wushuangabao-BrotatoOnlineFriends-*.zip'):
     if existing.name != package.name:
         existing.unlink()
 shutil.copy2(package, mods / package.name)
-manifest = dict(name='NoobsProbe', namespace='Local', version_number='1.0.0', description='Isolated equipment sync regression', website_url='', dependencies=['wushuangabao-NoobsWantToLive'], extra={'godot':{'authors':['Test'], 'compatible_mod_loader_version':['6.3.0'], 'compatible_game_version':['1.2.0.1']}})
+manifest = dict(name='NoobsProbe', namespace='Local', version_number='1.0.0', description='Isolated equipment sync regression', website_url='', dependencies=['wushuangabao-NoobsWantToLive'], extra={'godot':{'authors':['Test'], 'compatible_mod_loader_version':['6.3.0'], 'compatible_game_version': ['1.2.0.4']}})
 with zipfile.ZipFile(mods / 'Local-NoobsProbe.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
     prefix = 'mods-unpacked/Local-NoobsProbe/'
     archive.writestr(prefix+'manifest.json', json.dumps(manifest))

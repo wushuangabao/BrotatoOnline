@@ -1174,7 +1174,7 @@ func _get_or_create_host_entity(net_id: String, state: Dictionary) -> Node:
 							break
 						data_res = effect
 		if data_res != null and typeof(spawn_data_state) == TYPE_DICTIONARY and not spawn_data_state.empty():
-			data_res = _duplicate_with_host_value_if_needed(data_res, spawn_data_state)
+			data_res = _resolve_entity_spawn_data(data_res, spawn_data_state, spawn_player_index)
 		# Structures and pets must receive their original effect resource; otherwise
 		# vanilla set_data()/update_data() can crash or leave the entity inert.
 		# Continue/resume can expose already-existing nodes with no birth.data, so infer
@@ -1613,7 +1613,7 @@ func _apply_host_spawn_data_state_to_existing_entity(node: Node, state: Dictiona
 	var signature = data_path + ":" + to_json(spawn_data_state)
 	if node.has_meta("brotato_online_spawn_data_signature") and str(node.get_meta("brotato_online_spawn_data_signature")) == signature:
 		return
-	data_res = _duplicate_with_host_value_if_needed(data_res, spawn_data_state)
+	data_res = _resolve_entity_spawn_data(data_res, spawn_data_state, int(state.get("player_index", -1)))
 	if data_res == null:
 		return
 	if node.has_method("set_data"):
@@ -2081,7 +2081,11 @@ func _send_entity_kill_claim(net_id: String, category: String, entity: Node = nu
 		"client_time_msec": OS.get_ticks_msec()
 	}
 	if is_instance_valid(entity) and "crate_dig_chance" in entity and entity.crate_dig_chance > 0:
-		msg["crate_dig_chance"] = entity.crate_dig_chance
+		var shovel = entity.get("crate_dig_weapon")
+		if is_instance_valid(shovel) and shovel is ShovelWeapon and _is_client_owned_player_index(shovel.player_index):
+			msg["player_index"] = shovel.player_index
+			msg["crate_dig_slot"] = shovel.weapon_pos
+			msg["crate_dig_chance"] = entity.crate_dig_chance
 	steam.send_battle_message_to_host(msg, true)
 
 
@@ -3147,6 +3151,17 @@ func _resolve_item_parent_data(state: Dictionary):
 	if id_hash != 0:
 		item_data = ItemService.get_element(ItemService.items, id_hash)
 	return _duplicate_with_host_value_if_needed(item_data, state)
+
+
+func _resolve_entity_spawn_data(data, state: Dictionary, player_index: int):
+	if data is HungryHungryDinosaurEffect and player_index >= 0 and player_index < RunData.get_player_count():
+		var pets = RunData.get_player_effect(Keys.stat_pets_hash, player_index)
+		var index = int(state.get("pet_effect_index", -1))
+		var serialized = state.get("serialized_data")
+		if index >= 0 and index < pets.size() and pets[index] is HungryHungryDinosaurEffect and serialized is Dictionary:
+			pets[index].deserialize_and_merge(serialized)
+			return pets[index]
+	return _duplicate_with_host_value_if_needed(data, state)
 
 
 func _duplicate_with_host_value_if_needed(data, state: Dictionary):

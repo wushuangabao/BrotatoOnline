@@ -24,7 +24,15 @@ folder = Path(sys.argv[1])
 results = []
 last_states = {}
 streamer = os.environ.get('BROTATO_TEST_CHARACTER') == 'streamer'
-base_engineering, armor_per_structure, engineering_per_structure = (0, 2, 0) if streamer else (25, 3, 3)
+packages = json.loads((folder / 'packages.json').read_text(encoding='utf-8'))
+if streamer:
+    base_armor, base_engineering, armor_per_structure, engineering_per_structure = 0, 0, 2, 0
+elif any(f'wushuangabao-NoobsWantToLive-{v}.zip' in packages for v in ('1.1.8', '1.1.9', '1.1.10')):
+    base_armor, base_engineering, armor_per_structure, engineering_per_structure = 2, 25, 1, 2
+elif 'wushuangabao-NoobsWantToLive-1.1.2-review.zip' in packages:
+    base_armor, base_engineering, armor_per_structure, engineering_per_structure = 0, 25, 3, 3
+else:
+    raise ValueError('Unknown Noobs balance version in packages.json')
 expected_inventory = [[1, 0, 0], [1, 1, 0]] # wrench count, landmine count, wrench tier
 tool_tables = None
 
@@ -44,12 +52,16 @@ def wait(predicate, timeout=20):
         time.sleep(.08)
     raise TimeoutError(json.dumps({'host':read('host'),'client':read('client')},ensure_ascii=False))
 
-def cmd(role, action, **args):
+def publish_command(role, action, **args):
     ident = read(role)['command'] + 1
-    path = folder / f'{role}-command.json'
+    path = folder / f'{role}-command-{ident}.json'
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(dict(id=ident, action=action, **args)),encoding='utf-8')
     _replace_ipc(tmp, path)
+    return ident
+
+def cmd(role, action, **args):
+    ident = publish_command(role, action, **args)
     states = wait(lambda h,c: (h if role=='host' else c)['command'] >= ident)
     return states[0 if role=='host' else 1]['result']
 
@@ -78,7 +90,7 @@ def expect(label, combat=False):
             if len(state.get('players',[]))!=2:return False
             for i,(p,(weapons,mines,tier)) in enumerate(zip(state['players'],expected_inventory)):
                 count=weapons+mines
-                armor=count*armor_per_structure
+                armor=base_armor+count*armor_per_structure
                 n=weapons+tool_tables[i]['tool_set_bonus']
                 bonus=tool_tables[i]['tool_engineering'][min(n-2,len(tool_tables[i]['tool_engineering'])-1)] if weapons and n>=2 else 0
                 engineering=base_engineering+count*engineering_per_structure+bonus
@@ -125,7 +137,8 @@ def enter_wave():
     wait(lambda h,c:all('live_armor' in p for p in h['players']+c['players']),15)
 
 try:
-    wait(lambda h,c:'character_selection' in h['scene'] and 'title_screen' in c['scene'],60)
+    # Both retail peers import the installed mods before publishing their first state.
+    wait(lambda h,c:'character_selection' in h['scene'] and 'title_screen' in c['scene'],180)
     cmd('host','host')
     wait(lambda h,c:h.get('lan_host') and h['online'])
     cmd('client','join')
@@ -184,6 +197,5 @@ except Exception as exc:
 finally:
     for role in ('host','client'):
         try:
-            path=folder/f'{role}-command.json'; temp=path.with_suffix('.tmp')
-            temp.write_text(json.dumps(dict(id=read(role)['command']+1,action='quit')),encoding='utf-8'); _replace_ipc(temp, path)
+            publish_command(role, 'quit')
         except (OSError,KeyError):pass

@@ -609,9 +609,10 @@ func _ready() -> void:
 	set_process(true)
 
 func _on_host_character_item_sets_changed() -> void:
-	if not _is_game_host() or not _is_online_session_active() or _get_current_menu_screen_fast() != SCREEN_CHARACTER_SELECTION:
+	if not _is_game_host() or not _is_online_session_active() or not _is_client_interactive_selection_screen(_get_current_menu_screen_fast()):
 		return
 	RunData.active_update_data_ids = ProgressData.active_update_data.duplicate()
+	RunData.active_dlc_stats = ProgressData.active_dlc_stats.duplicate()
 	_invalidate_host_character_catalog_cache()
 	_host_dlc_gate_catalog_dirty = true
 
@@ -9080,7 +9081,9 @@ func _repair_client_slot_layout_before_scene_change(target_screen: String) -> vo
 
 func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held_items_mode: String = SHOP_HELD_ITEMS_SYNC_COMPACT, force_full_held_items: bool = false) -> Dictionary:
 	held_items_mode = _resolve_shop_held_items_sync_mode(held_items_mode, force_full_held_items)
-	var active_updates = ProgressData.active_update_data if _get_current_menu_screen_fast() == SCREEN_CHARACTER_SELECTION else RunData.active_update_data_ids
+	var selecting = _is_selection_like_screen_fast(_get_current_menu_screen_fast())
+	var active_updates = ProgressData.active_update_data if selecting else RunData.active_update_data_ids
+	var active_stats = ProgressData.active_dlc_stats if selecting else RunData.active_dlc_stats
 	var players = []
 	for player_index in range(RunData.get_player_count()):
 		var player_data = null
@@ -9130,6 +9133,7 @@ func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held
 		"zone_is_random": bool(ProgressData.settings.zone_is_random),
 		"enabled_dlcs": RunData.enabled_dlcs.duplicate(),
 		"active_update_data_ids": active_updates.duplicate(),
+		"active_dlc_stats": active_stats.duplicate(),
 		# Host-authoritative future-wave schedule. This is required for D6+
 		# nightmare warning icons/fog/bullet-hell waves and for elite/horde
 		# warnings. Clients must not regenerate these RNG tables locally.
@@ -9775,7 +9779,7 @@ func _get_active_remote_client_ids_for_dlc_gate() -> Array:
 
 
 func _is_character_available_for_player(character, player_index: int) -> bool:
-	if not character is CharacterData or ItemService.get_disabled_required_update(character) != null:
+	if not character is CharacterData or ItemService.get_disabled_required_update(character) != null or ItemService.get_disabled_required_dlc_stat(character) != "":
 		return false
 	var slot_manager = _get_slot_manager()
 	if slot_manager == null or not slot_manager.has_method("get_remote_steam_id"):
@@ -9877,6 +9881,7 @@ func _make_host_catalog_build_key(screen: String, selection: Node) -> String:
 	var parts = [screen, str(selection.get_instance_id()), str(RunData.get_player_count())]
 	if screen == SCREEN_CHARACTER_SELECTION:
 		parts.append(to_json(ProgressData.active_update_data))
+		parts.append(to_json(ProgressData.active_dlc_stats))
 		var active_ids = _get_active_remote_client_ids_for_dlc_gate()
 		active_ids.sort()
 		for steam_id_value in active_ids:
@@ -9932,7 +9937,7 @@ func _build_host_catalog_for_screen_uncached(screen: String) -> Dictionary:
 				missing_clients = _get_clients_missing_character(item)
 				client_content_available = missing_clients.empty()
 			var character_allowed = screen != SCREEN_CHARACTER_SELECTION or _is_character_available_for_player(item, player_index)
-			var host_selectable = host_unlocked and client_content_available and character_allowed
+			var host_selectable = host_unlocked and client_content_available and character_allowed and ItemService.get_disabled_required_dlc_stat(item) == ""
 			state["client_character_allowed"] = character_allowed
 			state["host_selectable"] = host_selectable
 			state["host_locked"] = not host_selectable
@@ -10504,7 +10509,7 @@ func _on_client_inventory_element_pressed(element, selection: Node, screen: Stri
 
 	var character = _safe_get(concrete_element, "item", null)
 	var item_set_disabled = screen == SCREEN_CHARACTER_SELECTION and character is CharacterData and ItemService.get_disabled_required_update(character) != null
-	if item_set_disabled or not _is_host_catalog_item_selectable(screen, player_index, item_state):
+	if item_set_disabled or (character is ItemParentData and ItemService.get_disabled_required_dlc_stat(character) != "") or not _is_host_catalog_item_selectable(screen, player_index, item_state):
 		_clear_client_local_ready_after_send(selection, player_index)
 		return
 
@@ -11280,8 +11285,10 @@ func apply_remote_select_by_item_id(player_index: int, item_id, expected_screen:
 	if element == null:
 		return
 
+	var selected_item = _safe_get(element, "item", null)
+	if selected_item is ItemParentData and ItemService.get_disabled_required_dlc_stat(selected_item) != "":
+		return
 	if screen == SCREEN_CHARACTER_SELECTION:
-		var selected_item = _safe_get(element, "item", null)
 		if not _is_character_available_for_player(selected_item, player_index):
 			return
 		var missing_clients = _get_clients_missing_character(selected_item)
@@ -12077,7 +12084,15 @@ func _apply_host_content_configuration(config: Dictionary) -> void:
 	var registered = _session_content_catalog.apply(enabled, updates)
 	enabled = registered.enabled_dlcs
 	updates = registered.active_update_data_ids
-	var changed = bool(registered.changed) or RunData.enabled_dlcs != enabled or ProgressData.active_update_data != updates
+	var allowed_stats = ProgressData.get_dlc_stats_for_update_data(updates, false)
+	var requested_stats = config.get("active_dlc_stats", allowed_stats)
+	var stats = []
+	for stat in allowed_stats:
+		if requested_stats is Array and requested_stats.has(stat):
+			stats.append(stat)
+	var changed = bool(registered.changed) or RunData.enabled_dlcs != enabled or ProgressData.active_update_data != updates or ProgressData.active_dlc_stats != stats
+	RunData.active_dlc_stats = stats
+	ProgressData.apply_run_dlc_stats(stats)
 	RunData.enabled_dlcs = enabled.duplicate()
 	RunData.active_update_data_ids = updates.duplicate()
 	ProgressData.apply_run_update_data(RunData.active_update_data_ids)
@@ -12085,7 +12100,7 @@ func _apply_host_content_configuration(config: Dictionary) -> void:
 	if changed:
 		ItemService.init_unlocked_pool()
 		var selection = get_tree().current_scene
-		if selection is CharacterSelection:
+		if selection is CharacterSelection or selection is WeaponSelection:
 			selection._on_item_sets_changed()
 			_invalidate_selection_element_cache()
 
@@ -12098,6 +12113,7 @@ func _restore_local_content_configuration() -> void:
 	# Rebuild from local preferences; never persist the Host's content selection.
 	ProgressData.refresh_active_update_data()
 	RunData.active_update_data_ids = ProgressData.active_update_data.duplicate()
+	RunData.active_dlc_stats = ProgressData.active_dlc_stats.duplicate()
 	RunData.enabled_dlcs = ProgressData.available_dlc_ids.duplicate()
 	ItemService.init_unlocked_pool()
 
