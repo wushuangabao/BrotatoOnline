@@ -89,6 +89,8 @@ func _apply_host_wave_timer_state(snapshot: Dictionary) -> void:
 			_apply_tower_health(tower, id, int(row[0]), int(row[1]), bool(row[2]))
 	if state.get("kills") is Array:
 		var counts = state.kills
+		if main.get_meta("friends_capybara_kills", []) != counts:
+			get_tree().call_group_flags(SceneTree.GROUP_CALL_REALTIME, "friends_capybara_counters", "friends_display_kills", counts)
 		main.set_meta("friends_capybara_kills", counts)
 		for index in range(min(RunData.get_player_count(), counts.size())):
 			RunData.capybara_killed_enemies[index] = int(counts[index])

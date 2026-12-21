@@ -105,10 +105,18 @@ func write_state(state):
 	var rows = {}
 	for id in meals.keys():
 		var frog = meals[id][0].get_ref()
-		if not is_instance_valid(frog) or frog.dead or not frog.is_inside_tree() or registry.get_existing_net_id(frog) != id or not (frog.capybara_is_eating or frog.capybara_has_finished_eating):
+		if not is_instance_valid(frog) or frog.dead or not frog.is_inside_tree() or registry.get_existing_net_id(frog) != id:
 			meals.erase(id)
-			continue
-		rows[id] = [meals[id][1], frog.projectiles_eaten, frog.capybara_eaten_projectile_damage, frog.capybara_eating_time_left, frog.capybara_has_finished_eating]
+		elif frog.has_method("_capybara_spit_one"):
+			var ready = frog._capybara_state in [frog.SPIT_PREP, frog.SPITTING]
+			if frog._capybara_state == frog.EATING or (ready and frog.projectiles_eaten > 0):
+				rows[id] = [meals[id][1], frog.projectiles_eaten, frog._capybara_swallowed_damage, frog._capybara_eating_time, ready]
+			else:
+				meals.erase(id)
+		elif frog.capybara_is_eating or frog.capybara_has_finished_eating:
+			rows[id] = [meals[id][1], frog.projectiles_eaten, frog.capybara_eaten_projectile_damage, frog.capybara_eating_time_left, frog.capybara_has_finished_eating]
+		else:
+			meals.erase(id)
 	if not rows.empty():
 		meal_sample += 1
 		state["toads"] = [meal_sample, rows]
@@ -223,6 +231,9 @@ func apply_state(state, entities):
 		var row = batch[1][id]
 		if not is_instance_valid(frog) or frog.dead or not frog.has_method("_capybara_begin_eating") or int(row[0]) <= int(volley_seen.get(id, 0)):
 			continue
+		if frog.has_method("_capybara_spit_one"):
+			_apply_arc_meal(frog, row)
+			continue
 		var first = visual_meal.get(id, 0) != int(row[0])
 		visual_meal[id] = int(row[0])
 		if not frog.capybara_is_eating:
@@ -240,6 +251,27 @@ func apply_state(state, entities):
 		if row[4]:
 			frog._capybara_finish_eating()
 
+# Capybara 2.1.5 locks movement even while swallowing, and starts preparing
+# a spit as soon as one projectile has accumulated (not when at capacity).
+func _can_swallow(frog) -> bool:
+	if frog.has_method("_capybara_spit_one"):
+		return frog._capybara_state == frog.EATING or (frog._capybara_state == frog.WALKING and frog.projectiles_eaten == 0 and frog._capybara_eating_cooldown_left <= 0.0)
+	return not (frog.capybara_has_finished_eating or frog.capybara_preparing_spit or frog.capybara_eating_cooldown_left > 0 or frog._move_locked)
+
+func _apply_arc_meal(frog, row):
+	if frog._capybara_state in [frog.JUMP_PREP, frog.JUMPING]:
+		frog._capybara_reset()
+	var preparing = frog._capybara_state in [frog.SPIT_PREP, frog.SPITTING]
+	if not row[4] and frog._capybara_state != frog.EATING:
+		frog._capybara_begin_eating()
+	frog.projectiles_eaten = int(row[1])
+	frog._capybara_swallowed_damage = float(row[2])
+	frog._capybara_eating_time = float(row[3])
+	if row[4] and not preparing:
+		frog._capybara_prepare_spit()
+	else:
+		frog._capybara_update_art()
+
 func _meal_id(frog, id):
 	if not meals.has(id):
 		sequence += 1
@@ -249,16 +281,23 @@ func _meal_id(frog, id):
 func intercept_projectile(frog, hitbox) -> bool:
 	if not is_instance_valid(hitbox) or not hitbox.active or not hitbox.deals_damage or hitbox.ignored_objects.has(frog) or frog.dead or frog._pending_die or frog.cleaning_up:
 		return false
-	if frog.capybara_has_finished_eating or frog.capybara_preparing_spit or frog.capybara_eating_cooldown_left > 0 or frog._move_locked:
+	if not _can_swallow(frog):
 		return false
 	var shot = hitbox.get_parent()
-	while shot != null and not shot is PlayerProjectile:
+	# 2.1.5 identifies player projectiles by the script hierarchy, including
+	# other mods' extensions. Match its test before accounting for a hit.
+	var arc = frog.has_method("_capybara_is_player_projectile")
+	while is_instance_valid(shot) and shot != frog:
+		if (frog._capybara_is_player_projectile(shot) if arc else shot is PlayerProjectile):
+			break
 		shot = shot.get_parent()
-	if shot == null or shot.is_queued_for_deletion() or shot._enable_stop_delay or not shot._hitbox.active:
+	if not is_instance_valid(shot) or shot == frog or shot.is_queued_for_deletion() or shot._enable_stop_delay or not is_instance_valid(shot._hitbox) or not shot._hitbox.active:
+		return false
+	if shot.has_method("capybara_can_be_swallowed") and not shot.capybara_can_be_swallowed():
 		return false
 	var owner = hitbox.from
 	if not is_instance_valid(owner) or not "player_index" in owner:
-		return false
+		return _consume_projectile(shot) if arc and api.is_client() else false
 	var seat = owner.player_index
 	if api.is_host() and (seat < 0 or api.owns_player(seat)):
 		var id = registry.get_existing_net_id(frog)
@@ -270,14 +309,21 @@ func intercept_projectile(frog, hitbox) -> bool:
 	if api.is_client() and api.owns_player(seat):
 		var id = str(frog.get_meta("brotato_online_net_id", ""))
 		if id == "":
-			return false
+			return _consume_projectile(shot) if arc else false
 		if inputs.empty():
 			get_tree().create_timer(0.09, false).connect("timeout", self, "_flush_inputs")
 		var key = str(seat)
 		if not inputs.has(key):
 			inputs[key] = {}
 		inputs[key][id] = inputs[key].get(id, 0.0) + max(0.0, float(hitbox.damage))
-		return false
+		if not arc:
+			return false
+		# 2.1.5 enters spit preparation immediately. A hit rejected during
+		# host cooldown would never receive a finishing shot, so wait for
+		# the host's meal snapshot before changing the replica's state.
+	return _consume_projectile(shot)
+
+func _consume_projectile(shot) -> bool:
 	shot._hitbox.active = false
 	shot.stop()
 	return true
@@ -289,14 +335,25 @@ func _flush_inputs():
 	inputs = {}
 
 func _eat(frog, amount, id):
-	if frog.capybara_preparing_spit or frog.capybara_has_finished_eating or frog.capybara_eating_cooldown_left > 0 or frog._move_locked:
+	if not _can_swallow(frog):
+		return
+	var unit = max(1.0, float(frog.max_stats.health)) * max(0.01, frog.capybara_damage_percent_per_projectile) / 100.0
+	if frog.has_method("_capybara_spit_one"):
+		if frog._capybara_state != frog.EATING:
+			frog._capybara_begin_eating()
+		_meal_id(frog, id)
+		frog._capybara_swallowed_damage += max(0.0, amount)
+		frog.projectiles_eaten = int(min(floor(frog._capybara_swallowed_damage / unit), max(1, frog.capybara_max_projectiles_eaten)))
+		frog._capybara_update_art()
+		frog._capybara_flash_when_eating()
+		if frog.projectiles_eaten > 0:
+			frog._capybara_finish_eating()
 		return
 	if not frog.capybara_is_eating:
 		frog._capybara_begin_eating()
 	if not frog.capybara_is_eating:
 		return
 	_meal_id(frog, id)
-	var unit = max(1.0, float(frog.max_stats.health)) * max(0.01, frog.capybara_damage_percent_per_projectile) / 100.0
 	frog.capybara_eaten_projectile_damage += max(0.0, amount)
 	frog.projectiles_eaten = int(min(floor(frog.capybara_eaten_projectile_damage / unit), frog.capybara_max_projectiles_eaten))
 	frog.capybara_has_finished_eating = frog.projectiles_eaten >= frog.capybara_max_projectiles_eaten
@@ -312,13 +369,25 @@ func publish_spit(frog, container, first: int, on_death: bool):
 	var shots = []
 	for index in range(first, container.get_child_count()):
 		var shot = container.get_child(index)
-		if shot is EnemyProjectile and shot._hitbox.from == frog:
+		if (shot is EnemyProjectile or shot.has_method("_capybara_launch")) and shot._hitbox.from == frog:
 			shot.set_meta("friends_spit_source", id)
-			shots.append([shot.velocity.x, shot.velocity.y, shot._hitbox.damage])
-	if not shots.empty():
-		var serial = _meal_id(frog, id)
-		api.broadcast(MOD, "capybara_toad_spit", {"id":id, "seq":serial, "wave":RunData.current_wave, "origin":[frog.global_position.x, frog.global_position.y], "shots":shots, "death":on_death}, {"scope":"battle","reliable":true})
+			var row = [shot.velocity.x, shot.velocity.y, shot._hitbox.damage]
+			if shot.has_method("_capybara_launch"):
+				row.append(shot._capybara_landing.x)
+				row.append(shot._capybara_landing.y)
+			shots.append(row)
+	if shots.empty() and frog.has_method("_capybara_spit_one"):
+		return
+	var serial = _meal_id(frog, id)
+	var payload = {"id":id, "seq":serial, "wave":RunData.current_wave, "origin":[frog.global_position.x, frog.global_position.y], "shots":shots, "death":on_death}
 	meals.erase(id)
+	if frog.has_method("_capybara_spit_one"):
+		payload.remaining = frog.projectiles_eaten
+		# Subsequent snapshots and shots need a fresh sequence. Otherwise
+		# the receiver treats the second arc as a duplicate of the first.
+		if frog.projectiles_eaten > 0:
+			_meal_id(frog, id)
+	api.broadcast(MOD, "capybara_toad_spit", payload, {"scope":"battle","reliable":true})
 
 func _message(mod, route, payload, meta):
 	if mod != MOD or meta.get("scope") != "battle" or int(payload.get("wave", -1)) != RunData.current_wave or get_parent()._cleaning_up:
@@ -346,7 +415,14 @@ func _message(mod, route, payload, meta):
 			return
 		volley_seen[id] = serial
 		var frog = sources[id].get_ref() if sources.has(id) else null
-		var attack = frog.capybara_shooting_attack if is_instance_valid(frog) else null
+		var arc = payload.has("remaining")
+		if arc and (not is_instance_valid(frog) or not frog.is_inside_tree() or frog.dead or frog._pending_die or not frog.has_method("_capybara_spit_one")):
+			return
+		if not arc and is_instance_valid(frog) and frog.has_method("_capybara_spit_one"):
+			return
+		var attack = null
+		if is_instance_valid(frog):
+			attack = frog._capybara_spit_attack if arc else frog.capybara_shooting_attack
 		var old_delete = false
 		if attack != null:
 			old_delete = attack.delete_projectile_on_death
@@ -354,6 +430,8 @@ func _message(mod, route, payload, meta):
 				attack.delete_projectile_on_death = false
 		var pos = Vector2(payload.origin[0], payload.origin[1])
 		for row in payload.shots:
+			if not row is Array or row.size() < (5 if arc else 3):
+				continue
 			var velocity = Vector2(row[0], row[1])
 			var shot
 			if attack != null:
@@ -375,9 +453,21 @@ func _message(mod, route, payload, meta):
 			shot.set_meta("friends_spit_source", id)
 			shot.velocity = velocity
 			shot.set_damage(row[2])
+			# Native shoot() schedules _capybara_launch deferred. Set the
+			# authoritative target before it calculates warning and trajectory.
+			if arc:
+				shot._capybara_landing = Vector2(row[3], row[4])
 		if attack != null:
 			attack.delete_projectile_on_death = old_delete
-			if not frog.dead:
+			if arc:
+				frog._capybara_spit_shot_pending = false
+				frog.projectiles_eaten = int(payload.remaining)
+				if frog.projectiles_eaten <= 0:
+					frog._capybara_empty_belly(false)
+					frog._capybara_walk()
+				else:
+					frog._capybara_update_art()
+			elif not frog.dead:
 				frog.projectiles_eaten = 0
 				frog.capybara_eaten_projectile_damage = 0.0
 				frog._capybara_restore_eating_scale()

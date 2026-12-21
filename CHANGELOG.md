@@ -1,5 +1,11 @@
 # Brotato Online — 非官方修复版 / Unofficial Fixed Release
 
+## 6.8.12 — 2026-12-21
+
+房主决定本局是否启用游戏自带的道具禁用功能。客机的道具禁用设置和挑战解锁进度不受影响。修复了客机使用禁用券后，该玩家仍可能抽到已禁用道具的问题。修复了与卡皮巴拉 2.1.5 同时启用时的击杀计数显示和蟾蜍、金蟾吐弹同步问题。保留对卡皮巴拉 2.1.1 的支持。适配游戏 1.2.0.7，网络协议 6.5.6。房主与所有客户端须一起更新。
+
+The host decides whether the base game’s item bans are enabled for the run. Guests keep their own item ban settings and challenge unlocks. Fixed an issue where an item could reappear for a guest who had spent a token to ban it. Fixed the kill counter display and projectile sync for toads and golden toads in Capybara 2.1.5. Capybara 2.1.1 is still supported. Updated for Brotato 1.2.0.7. The host and all guests must update together for network protocol 6.5.6.
+
 ## 6.8.11 — 2026-12-03
 
 同步房主的 DLC 属性开关与角色资格，修复进化果实、挖掘点、同玩家多只恐龙的状态，以及铲子挖箱概率和武器计数。 游戏版本 1.2.0.5，网络协议 6.5.5。

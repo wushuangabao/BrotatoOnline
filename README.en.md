@@ -2,14 +2,14 @@
 
 [简体中文](README.md) | **English**
 
-> **Independent fork 6.8.11 (2026-12-03)**. Original author: six666. Fork maintainer: wushuangabao.
+> **Independent fork 6.8.12 (2026-12-21)**. Original author: six666. Fork maintainer: wushuangabao.
 > Trusted multiplayer for friends: personal shops and mechanical upgrades apply locally, then synchronize results. Supports multiple local players per client, up to four players total, with retry and automatic battle entry fixes. See [CHANGELOG.md](CHANGELOG.md) for details and validation scope.
 > New Mod ID: `wushuangabao-BrotatoOnlineFriends`, intended for a separate Workshop item. Every player must use this version and disable the original or older fixed releases with ID `six666-BrotatoOnline`.
 > [Original project](https://github.com/xx666zz/BrotatoOnline) · [Fixed source](https://github.com/wushuangabao/BrotatoOnline) · [GPL-3.0 license](LICENSE)
 
 > Remote and LAN multiplayer support for *Brotato*, using a host-led hybrid synchronization model.
 
-![Brotato](https://img.shields.io/badge/Brotato-1.2.0.5-6c5ce7)
+![Brotato](https://img.shields.io/badge/Brotato-1.2.0.7-6c5ce7)
 ![ModLoader](https://img.shields.io/badge/ModLoader-6.3.0-0984e3)
 ![Players](https://img.shields.io/badge/Players-1--4-00b894)
 ![License](https://img.shields.io/badge/License-GPL--3.0-f39c12)
@@ -19,6 +19,10 @@ Brotato Online is a mod that adds multiplayer support to *Brotato*. It currently
 The goal is not to replace Brotato's original co-op flow with a completely different multiplayer mode. Instead, the project tries to preserve the vanilla co-op experience and mod compatibility while allowing players on different machines to share the same run.
 
 ## Usage
+
+### Brotato 1.2.0.7 (6.8.12)
+
+The host decides whether the base game’s item bans are enabled for the run. Guests keep their own item ban settings and challenge unlocks. Fixed an issue where an item could reappear for a guest who had spent a token to ban it. Fixed the kill counter display and projectile sync for toads and golden toads in Capybara 2.1.5. Capybara 2.1.1 is still supported.
 
 ### LAN disconnects and room latency (6.8.6)
 
@@ -32,7 +36,7 @@ Crate rewards synchronize the host's final inventory, mutations, tumor and evolu
 
 Fixes missing effect updates after weapon purchases, combinations and sales, lingering structure bonuses, and stale item-count or linked-stat caches. Restored inventory effects are rebound to their owning equipment. Nested burning data and description arguments, including flame turrets, are preserved in full. These are generic synchronization fixes with no character-specific networking code. Also fixes growing description arguments after repeated synchronization and duplicated native subeffects, including Seashell, Javelin and Builder effects.
 
-Use the final **6.8.11** on every peer (network protocol **6.5.5**). The save format is unchanged. Validation covers purchases, combinations and sales by both peers, repeated state restoration and wave transitions; see [latest regression validation](docs/effect-lifecycle-validation.md). Physical devices and Steam across computers are outside this automated validation.
+Use the final **6.8.12** on every peer (network protocol **6.5.6**). The save format is unchanged. Validation covers purchases, combinations and sales by both peers, repeated state restoration and wave transitions; see [latest regression validation](docs/effect-lifecycle-validation.md). Physical devices and Steam across computers are outside this automated validation.
 
 ### Client rewards and statistics (6.8.3)
 
@@ -62,7 +66,7 @@ The host still coordinates the shared battle and scene changes. The start handsh
 
 The handoff includes full personal `PlayerRunData` (equipment and modifications, items and effects, health, level/XP, gold and chips), plus offers, locks and reroll counters. The host combines these with shared wave, difficulty, zone, DLC, elite and event configuration to rebuild the start snapshot. Previous-wave enemies, projectiles and temporary scene nodes are not carried as personal state.
 
-This release uses network protocol **`6.5.5`**. Update the host and every client to **6.8.11**; it cannot mix with 6.8.10 or earlier releases. Settings and online identity storage use the new ID and are not automatically migrated. Other mods that declare dependencies/load order or find the API using the old Mod ID need to adopt the new ID.
+This release uses network protocol **`6.5.6`**. Update the host and every client to **6.8.12**; it cannot mix with 6.8.11 or earlier releases. Settings and online identity storage use the new ID and are not automatically migrated. Other mods that declare dependencies/load order or find the API using the old Mod ID need to adopt the new ID.
 
 ### Multiple local players on a client
 
@@ -72,13 +76,13 @@ After joining a room, remain on character selection and hold the vanilla co-op j
 - Local players select characters, shop, move, take damage and die independently. Adding seats is limited to character selection, before the run starts.
 - The first player uses the configured online input device. Select keyboard/mouse there first if controllers should join as additional players.
 - Reconnection retains all seats belonging to that client. Connect enough devices before continuing a saved run. Kicking a client removes all of its seats.
-- Update the host and every client to 6.8.11 (network protocol `6.5.5`). Versions 6.8.10 and earlier use an incompatible protocol.
+- Update the host and every client to 6.8.12 (network protocol `6.5.6`). Versions 6.8.11 and earlier use an incompatible protocol.
 
 Automated verification uses two local Godot processes, real LAN transport and injected device input. Physical controllers and Steam sessions across computers still require testing. See [tests/README.md](tests/README.md) for commands and scope.
 
 ### Steam
 
-1. Install and enable Brotato Online for every player.
+1. Everyone must install and enable **Brotato Online Friends** and disable any version of `six666-BrotatoOnline`.
 2. The host creates a lobby in-game.
 3. Invite friends through Steam or make the lobby public.
 4. Clients join through the Steam invite or the in-game lobby browser.
@@ -165,10 +169,10 @@ Current compatibility:
 
 | Component                       | Version    |
 | ------------------------------- | ---------- |
-| Brotato (locally tested)         | `1.2.0.5` |
+| Brotato (locally tested)         | `1.2.0.7` |
 | ModLoader                       | `6.3.0`    |
-| Brotato Online release          | `6.8.11`    |
-| Brotato Online network protocol | `6.5.5` |
+| Brotato Online release          | `6.8.12`    |
+| Brotato Online network protocol | `6.5.6` |
 | Maximum players                 | `4`        |
 
 ## Network Architecture

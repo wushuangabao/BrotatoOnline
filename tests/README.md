@@ -3,10 +3,10 @@
 ## Selection input and client scene initialization
 
 ```powershell
-./tests/Test-SelectionInput.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Case single
+./tests/Test-SelectionInput.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Case single
 # Run LAN cases sequentially; all use localhost port 59128.
 foreach ($case in 'three', 'pads', 'keyboard', 'late_keyboard') {
-    ./tests/Test-SelectionInput.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Case $case
+    ./tests/Test-SelectionInput.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Case $case
 }
 ```
 
@@ -23,7 +23,7 @@ On 2026-11-19 the 1.2.0.2 project passed 414 assertions with Friends 6.8.6. The 
 ## Trusted personal shop results
 
 ```powershell
-./tests/Test-TrustedShopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
+./tests/Test-TrustedShopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
 ```
 
 Two isolated Godot processes use production ENet and native shop callbacks. Assertions cover immediate lock/unlock (including the native retained-offer list), random reroll and charge, locked-offer retention, combine-then-buy, recycling, stale shop/scene-state suppression, host mirroring, duplicate/older revisions, old shop epochs, and seat ownership. The final recycle result is deliberately withheld from the normal publisher; the real start ACK must deliver it before both processes enter the battle. Controlled personal health, level/XP, chips and an armor effect also verify the handoff covers more than equipment and gold. A forced clock-ACK deadline verifies the host retries rather than committing old inventory. Publication timing, fixture data and the timeout are controlled; no gameplay or transport helper is substituted. Logs and source hashes are retained in `logs/trusted-shop-lan`.
@@ -33,7 +33,7 @@ The 40-check reconciliation suite below deliberately omits owner-epoch negotiati
 ## Mechanical weapon upgrades
 
 ```powershell
-./tests/Test-MecaUpgradeLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
+./tests/Test-MecaUpgradeLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
 ```
 
 Uses two independent GodotSteam processes and production ENet on localhost port 27462 (run LAN suites sequentially). Deploy the current scripts and fixture first; the runner checks hashes and isolates profiles with only BrotatoOnline enabled and saving disabled. Evidence is retained in `logs/meca-upgrade-lan`.
@@ -43,8 +43,8 @@ The controlled endless-wave-21 shop fixture has a normal pistol, an SMG, a mecha
 ## Multiple local client players
 
 ```powershell
-./tests/Test-ClientCoopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -HostPlayers 1 -ClientPlayers 3
-./tests/Test-ClientCoopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -HostPlayers 2 -ClientPlayers 2
+./tests/Test-ClientCoopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -HostPlayers 1 -ClientPlayers 3
+./tests/Test-ClientCoopLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -HostPlayers 2 -ClientPlayers 2
 ```
 
 Run these sequentially: both use localhost port 27462. The runner verifies every deployed production GDScript plus the fixture, isolates profiles with only BrotatoOnline enabled, and records source hashes, both process logs, JSON results and screenshots in `logs/client-local-coop-lan`. Saving is disabled.
@@ -58,7 +58,7 @@ Assertions cover independent seats, character confirmations, purchases, movement
 Install this checkout at `<Godot project>/mods-unpacked/wushuangabao-BrotatoOnlineFriends`, including `tests`, then run:
 
 ```powershell
-./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
+./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
 ```
 
 Use the recovered Brotato project and its matching 1.2.0.4 engine as shown above. The runner isolates user data, disables saving, verifies the deployed dispatcher hash, and writes timestamped logs and screenshots beside the project under `logs/retry-reload-regression`.
@@ -70,7 +70,7 @@ Coverage: a new retry within the previous 12-second flight window; repeated requ
 ## Automatic late-client recovery
 
 ```powershell
-./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Suite recovery
+./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Suite recovery
 ```
 
 The recovery suite runs host and client session state machines in one Godot process, with controlled message delivery. It drops the first start commit, forces the host ready deadline to expire, and verifies that a retry brings the client into a real new battle scene. It then drops the first ready ACK and verifies recovery without another scene reload. Other checks cover resend rate limits, queued-message backpressure, wrong-peer/stale ACKs, stale prepare/commit messages, finished battles, generation changes, session reset, and the reliable entity plus current-snapshot catchup packets.
@@ -82,8 +82,8 @@ The test substitutes transport delivery, host scene execution (the shared SceneT
 Before owner-epoch handoff, failed lock/buy corrections must bypass both whole-state and slot-state deduplication: identical host snapshots can still repair a locally changed card. The retained fallback protocol uses purchase receipts, private repairs and host revisions. The 40-check suite explicitly exercises that bootstrap/fallback path; normal personal shops now use owner results as described above.
 
 ```powershell
-./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Suite shop
-./tests/Test-ShopPurchaseLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
+./tests/Test-RetryReload.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Suite shop
+./tests/Test-ShopPurchaseLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe
 ```
 
 Both shop runners use isolated saves and enable only BrotatoOnline. Install the current scripts and test scenes in the project before running them. The LAN suite uses localhost port 27462, which must be free.
@@ -98,7 +98,7 @@ Steam initialization can be checked independently with `./tests/Test-SteamTransp
 
 ```powershell
 foreach ($mode in 'end', 'harvest', 'wave', 'rewards', 'endless', 'cleanup') {
-    ./tests/Test-WaveSettlementLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.4 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Mode $mode
+    ./tests/Test-WaveSettlementLan.ps1 -ProjectPath E:/github/BrotatoMod/RecoveredProject-1.2.0.7 -Godot E:/github/BrotatoMod/work/compat-1.2.0.4/engine/Brotato-source.exe -Mode $mode
 }
 ```
 
@@ -125,7 +125,7 @@ The probe drives native movement, damage, death/retry and UI callbacks. Report/A
 ## Pickup and crate compatibility regression
 
 Use the matching game engine explicitly with `-Godot`, and deploy the independent
-repository to `RecoveredProject-1.2.0.4/mods-unpacked/wushuangabao-BrotatoOnlineFriends`.
+repository to `RecoveredProject-1.2.0.7/mods-unpacked/wushuangabao-BrotatoOnlineFriends`.
 Run `Test-Game1202Compat.ps1 -ProjectPath <project> -Godot <matching engine>` for
 native-versus-remote pickup allowance and authoritative crate regression checks.
 The crate fixture emits the real native signal and JSON-roundtrips its result;

@@ -1,8 +1,8 @@
 extends Reference
 
 # Package and wire versions are independent.
-const MOD_VERSION = "6.8.11"
-const NETWORK_PROTOCOL_VERSION = "6.5.5"
+const MOD_VERSION = "6.8.12"
+const NETWORK_PROTOCOL_VERSION = "6.5.6"
 const LAN_PROTOCOL_VERSION = 4
 const DISCOVERY_PROTOCOL_VERSION = 2
 

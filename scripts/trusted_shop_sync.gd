@@ -178,6 +178,8 @@ func accept(index: int, state: Dictionary) -> bool:
 	if typeof(state.get("run_data", null)) != TYPE_DICTIONARY or state.run_data.empty() or typeof(state.get("shop_items", null)) != TYPE_ARRAY:
 		return false
 	var copy = state.duplicate(true)
+	# Shop ownership does not extend to the room's ban setting.
+	copy.run_data["uses_ban"] = RunData.is_ban_active_in_current_run()
 	copy["player_index"] = index
 	copy["pressed_go"] = manager._get_node_array_value(shop, "_player_pressed_go_button", index, false)
 	copy["force_run_data_repair"] = true

@@ -5641,6 +5641,8 @@ func request_synced_shop_game_start(shop, player_index: int, run_config: Diction
 	start_run_config["play_mode"] = int(RunData.play_mode)
 	start_run_config["is_coop_run"] = bool(RunData.is_coop_run)
 	start_run_config["is_endless_run"] = bool(RunData.is_endless_run)
+	if RunData.get_player_count() > 0:
+		start_run_config["is_ban_mode_active"] = RunData.is_ban_active_in_current_run()
 	start_run_config["endless_mode_toggled"] = bool(ProgressData.settings.endless_mode_toggled)
 	_augment_run_config_with_host_zone(start_run_config)
 	_copy_current_host_wave_schedule_into_run_config(start_run_config)
@@ -5717,6 +5719,9 @@ func _build_game_start_run_config(difficulty_value: int, generate_difficulty_sch
 	run_config["play_mode"] = int(RunData.play_mode)
 	run_config["is_coop_run"] = bool(RunData.is_coop_run)
 	run_config["is_endless_run"] = bool(RunData.is_endless_run)
+	# Difficulty start is sent before vanilla copies the host's choice to each seat.
+	if generate_difficulty_schedule or not run_config.has("is_ban_mode_active"):
+		run_config["is_ban_mode_active"] = bool(RunData.is_ban_mode_active)
 	run_config["endless_mode_toggled"] = bool(ProgressData.settings.endless_mode_toggled)
 	run_config["retry_wave_enabled"] = bool(ProgressData.settings.retry_wave)
 	_augment_run_config_with_host_zone(run_config)
@@ -7462,6 +7467,7 @@ func _get_stable_scene_run_config(config) -> Dictionary:
 		"is_coop_run": bool(config.get("is_coop_run", false)),
 		"is_endless_run": bool(config.get("is_endless_run", config.get("endless_mode_toggled", false))),
 		"endless_mode_toggled": bool(config.get("endless_mode_toggled", config.get("is_endless_run", false))),
+		"is_ban_mode_active": bool(config.get("is_ban_mode_active", false)),
 		"player_count": int(config.get("player_count", 1)),
 		"current_zone": int(config.get("current_zone", 0)),
 		"current_difficulty": int(config.get("current_difficulty", 0)),

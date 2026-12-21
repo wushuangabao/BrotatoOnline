@@ -5,6 +5,7 @@ const LOG_NAME = "wushuangabao-BrotatoOnlineFriends"
 
 var mod_dir_path = ""
 var capybara_active = false
+var _capybara_counter_scene: PackedScene
 
 
 func _init() -> void:
@@ -146,8 +147,11 @@ func _enter_tree() -> void:
 		_update_cached_scene_script("res://effect_behaviors/scenes/evolution_scene_effect_behavior")
 		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_blue_whale.gd"))
 		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/pets/blue_whale/blue_whale")
-		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_kill_counter.gd"))
-		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/killed_enemies_counter/enemies_killed_counter")
+		# ModLoader duplicates each base script without its resource path. Doing
+		# that to 2.1.5's counter breaks its relative PixelCounterIcon preload.
+		# Keep the real scene cached and extend its existing script in place.
+		_capybara_counter_scene = load("res://mods-unpacked/Dbear-Capybara/contents/killed_enemies_counter/enemies_killed_counter.tscn")
+		_replace_scene_script(_capybara_counter_scene, load(mod_dir_path.plus_file("extensions/capybara_kill_counter.gd")))
 		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_tower.gd"))
 		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/zones/saint_world_zone/enemies/demon_suppression_tower/demon_suppression_tower")
 		var zone = "res://mods-unpacked/Dbear-Capybara/contents/zones/saint_world_zone/"
@@ -163,16 +167,22 @@ func _enter_tree() -> void:
 			"ghost_tiger": "enemies/ghost_tiger/ghost_tiger",
 			"bone_armored_ghost_tiger": "enemies/bone_armored_ghost_tiger/bone_armored_ghost_tiger",
 			"baxia": "elites/baxia/baxia",
-			"toad": "enemies/toad/toad",
+			# Load the derived 2.1.5 golden script before replacing its base to
+			# avoid intercepting the same projectile in both extensions.
 			"golden_toad": "enemies/golden_toad/golden_toad",
+			"toad": "enemies/toad/toad",
 			"taotie": "elites/taotie/taotie",
 			"furnace": "000_all/treasure_basin/treasure_basin",
 			"golden_core": "000_all/treasure_basin/treasure_basin_level_loot",
 			"yinglong": "bosses/yinglong/yinglong",
 			"hanba": "bosses/hanba/hanba"
 		}
+		# The old toad releases a volley, including on death. The new one
+		# fires individual, aimed arcs and discards its belly on death.
+		var arc_spit = ResourceLoader.exists(zone + "enemies/toad/capybara_toad_spit.gd")
 		for kind in encounters:
-			ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_" + kind + ".gd"))
+			var adapter = kind + "_arc" if arc_spit and kind in ["toad", "golden_toad"] else kind
+			ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_" + adapter + ".gd"))
 			_update_cached_scene_script(zone + encounters[kind])
 		for weapon in ["blood_sword","calorie_gatling"]:
 			ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_" + weapon + ".gd"))
@@ -184,8 +194,9 @@ func _update_cached_scene_script(base_path: String) -> void:
 	var path = base_path + ".tscn"
 	if not ResourceLoader.has_cached(path):
 		return
-	var packed = load(path)
-	var extension = load(base_path + ".gd")
+	_replace_scene_script(load(path), load(base_path + ".gd"))
+
+func _replace_scene_script(packed: PackedScene, extension: Script) -> void:
 	var bundled = packed.get("_bundled")
 	var previous = extension.get_base_script()
 	while previous != null:

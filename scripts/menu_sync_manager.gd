@@ -130,6 +130,7 @@ var _host_client_shop_content_catalog_key_by_steam_id = {}
 var _host_common_shop_fallback_cache = {}
 var _host_dlc_gate_catalog_dirty = false
 var _host_content_override_active = false
+var _host_ban_mode = null
 var _last_host_dlc_gate_apply_key = ""
 var _last_host_dlc_gate_log_key = ""
 var _client_intercept_selection_instance_id = 0
@@ -2833,6 +2834,9 @@ func _apply_shop_lock_action(player_index: int, message: Dictionary) -> bool:
 		return false
 	message["resolved_shop_index"] = _get_shop_item_index(shop_item, player_index)
 	if bool(message.get("ban", false)):
+		# The host's card also accounts for independent shop rules (e.g. FiveItemShop).
+		if _is_button_disabled(shop_item.get("_ban_button")):
+			return false
 		var container = shop._get_shop_items_container(player_index) if shop.has_method("_get_shop_items_container") else null
 		if _is_live_ref(container) and container.has_method("on_shop_item_ban_button_pressed") and container.is_connected("shop_item_banned", shop, "on_shop_item_banned"):
 			container.on_shop_item_ban_button_pressed(shop_item)
@@ -6287,6 +6291,9 @@ func _apply_one_serialized_player_run_data(player_index: int, run_data_state, pr
 	var old_tracking = RunData.tracked_item_effects[player_index].duplicate(true) if preserve_tracking else {}
 	var player_data = PlayerRunData.new()
 	player_data.deserialize(run_data_state)
+	# JSON decodes numeric hashes as reals. Native Array.has(int) would miss
+	# the ban even when the token and serialized ID agree on both peers.
+	player_data.banned_items = _build_id_only_banned_items(player_data.banned_items)
 	player_data.pending_mutations = int(run_data_state.get("pending_mutations", 0))
 	_restore_inventory_effect_state(player_data, run_data_state)
 	if keep_local_appearances:
@@ -6484,7 +6491,7 @@ func _apply_id_only_player_run_data(player_index: int, run_data_state: Dictionar
 	player_data.gold = int(run_data_state.get("gold", 0))
 	player_data.uses_ban = bool(run_data_state.get("uses_ban", false))
 	player_data.remaining_ban_token = int(run_data_state.get("remaining_ban_token", 0))
-	player_data.banned_items = _duplicate_array_safe(run_data_state.get("banned_items", []))
+	player_data.banned_items = _build_id_only_banned_items(run_data_state.get("banned_items", []))
 	player_data.chal_recycling_current = int(run_data_state.get("chal_recycling_current", 0))
 	player_data.consumables_picked_up_this_run = int(run_data_state.get("consumables_picked_up_this_run", 0))
 	player_data.curse_locked_shop_items_pity = int(run_data_state.get("curse_locked_shop_items_pity", 0))
@@ -7515,6 +7522,8 @@ func _apply_progression_item_box_action(player_index: int, message: Dictionary, 
 		container._on_DiscardButton_pressed()
 		return true
 	if kind == "ban" and container.has_method("_on_BanButton_pressed"):
+		if not offer.get("ban_available", false):
+			return false
 		container._on_BanButton_pressed()
 		return true
 	return false
@@ -7802,6 +7811,12 @@ func _apply_item_box_option_to_progression_container(container: Node, player_ind
 	var choice = int(container._meca_effect_choice_selected) if same_offer else -1
 	container.set_meta("bo_box_offer", token)
 	if container.has_method("show_item"):
+		if visible.has("ban_available") and is_instance_valid(container.get("_ban_button")):
+			# The client may not have unlocked the host's crate option locally.
+			container._ban_button.visible = bool(visible.ban_available)
+			if container._ban_button.visible:
+				container._icon_ban.modulate = Color(ProgressData.settings.color_negative)
+				container._progress_ban.modulate = Color(ProgressData.settings.color_negative)
 		container.show_item(item_data)
 		if choice in [0, 1] and container._needs_meca_effect_choice():
 			container._meca_effect_choice_selected = choice
@@ -7939,6 +7954,7 @@ func _build_progression_visible_option(player_index: int, ui: Node = null) -> Di
 	if _is_canvas_visible(item_container):
 		return {
 			"mode": "item_box",
+			"ban_available": RunData.is_ban_active_in_current_run() and RunData.players_data[player_index].remaining_ban_token > 0 and _is_canvas_visible(container.get("_ban_button")),
 			"offer_id": str(container._item_data.get_instance_id()) + ":" + str(ui._showing_option[player_index].get_instance_id()) if is_instance_valid(container._item_data) and is_instance_valid(ui._showing_option[player_index]) else "",
 			"player_index": player_index,
 			"item_data": _serialize_reward_resource(container.get("_item_data")),
@@ -9081,7 +9097,8 @@ func _repair_client_slot_layout_before_scene_change(target_screen: String) -> vo
 
 func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held_items_mode: String = SHOP_HELD_ITEMS_SYNC_COMPACT, force_full_held_items: bool = false) -> Dictionary:
 	held_items_mode = _resolve_shop_held_items_sync_mode(held_items_mode, force_full_held_items)
-	var selecting = _is_selection_like_screen_fast(_get_current_menu_screen_fast())
+	var screen = _get_current_menu_screen_fast()
+	var selecting = _is_selection_like_screen_fast(screen)
 	var active_updates = ProgressData.active_update_data if selecting else RunData.active_update_data_ids
 	var active_stats = ProgressData.active_dlc_stats if selecting else RunData.active_dlc_stats
 	var players = []
@@ -9118,6 +9135,8 @@ func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held
 		"play_mode": int(RunData.play_mode),
 		"is_coop_run": bool(RunData.is_coop_run),
 		"is_endless_run": bool(RunData.is_endless_run),
+		# A resumed run can have a different mode from the host's current preference.
+		"is_ban_mode_active": RunData.is_ban_active_in_current_run() if screen in [SCREEN_GAME, SCREEN_SHOP] and RunData.get_player_count() > 0 else RunData.is_ban_mode_active,
 		"endless_mode_toggled": bool(ProgressData.settings.endless_mode_toggled),
 		"retry_wave_enabled": bool(ProgressData.settings.retry_wave),
 		"player_count": int(RunData.get_player_count()),
@@ -9232,6 +9251,14 @@ func _apply_run_config_before_client_scene_change(config: Dictionary, target_scr
 
 	if not applied_full_run_data:
 		_rebuild_run_data_from_selection_states(players, player_count, target_screen)
+
+	if config.has("is_ban_mode_active") and not _is_game_host():
+		_host_ban_mode = bool(config.is_ban_mode_active)
+		RunData.is_ban_mode_active = _host_ban_mode
+		if target_screen in [SCREEN_GAME, SCREEN_SHOP]:
+			# Preserve each seat's spent tokens and last gain wave on retry/reconnect.
+			for player_data in RunData.players_data:
+				player_data.uses_ban = _host_ban_mode
 
 	if applied_full_run_data and target_screen == SCREEN_GAME and str(config.get("run_config_source", "")) == "shop_start":
 		_apply_client_shop_start_hourglass()
@@ -10881,6 +10908,11 @@ func _apply_host_selection_state_to_current_ui(state: Dictionary) -> bool:
 		# Host 已进入另一个菜单时，后续会做 scene transition 同步；当前先不要在错误界面强行应用。
 		return false
 
+	if current_screen == SCREEN_CHARACTER_SELECTION and state.has("is_ban_mode_active") and not _is_game_host():
+		_host_ban_mode = bool(state.is_ban_mode_active)
+		RunData.is_ban_mode_active = _host_ban_mode
+		_sync_ban_button(selection, true)
+
 	# A scene/player-count change can rebuild inventories and panels while keeping the
 	# same authoritative values. Invalidate the component cache in that case so the
 	# new controls receive one complete state application.
@@ -11367,6 +11399,8 @@ func build_selection_state() -> Dictionary:
 		"players": players
 	}
 
+	if screen == SCREEN_CHARACTER_SELECTION:
+		result["is_ban_mode_active"] = bool(RunData.is_ban_mode_active)
 	if screen == "difficulty_selection":
 		result["host_focus"] = _element_to_state(_get_latest_focused_element(selection, 0))
 
@@ -12029,11 +12063,45 @@ func _get_slot_manager() -> Node:
 		return null
 	return parent.get_node_or_null("BrotatoOnlineOnlinePlayerSlotManager")
 
+# Vanilla separately checks the local achievement for shortcuts. Route only
+# locked guests' inputs, without changing their challenges or handling a key twice.
+func _handle_guest_ban_shortcut(event: InputEvent) -> void:
+	if ChallengeService.is_challenge_completed(ChallengeService.chal_banned_items_hash):
+		return
+	var screen = _get_current_menu_screen_fast()
+	if not screen in [SCREEN_GAME, SCREEN_SHOP]:
+		return
+	for index in _get_local_client_player_indices():
+		if index < 0 or index >= RunData.get_player_count():
+			continue
+		var pressed = Utils.is_player_ui_coop_ban_pressed(event, index)
+		if not pressed and not Utils.is_player_ui_coop_ban_released(event, index):
+			continue
+		if screen == SCREEN_GAME:
+			var panel = _get_progression_player_container(_find_progression_ui(false), index)
+			if not _is_live_ref(panel) or not panel.has_meta("bo_box_offer") or not panel._ban_button.is_visible_in_tree():
+				continue
+			if pressed:
+				panel._on_BanButton_pressed()
+			else:
+				panel._on_BanButton_button_up()
+		elif pressed and ProgressData.settings.holding_button:
+			# Native shop already handles release and short presses. FiveItemShop
+			# handles its own shortcut even when the native ban mode is disabled.
+			var shop = _find_shop_node()
+			var card = _get_focused_shop_item_node(shop, index)
+			if _is_live_ref(card) and card.active and not card.has_method("_five_start_ban_hold") and not card._ban_button.disabled:
+				shop._ban_press_item[index] = card
+				card._on_BanButton_button_down()
+
+
 func _input(event: InputEvent) -> void:
 	if not _is_online_session_active():
 		return
 	if _is_game_start_guard_active():
 		return
+	if _host_ban_mode and (event is InputEventKey or event is InputEventJoypadButton or event is InputEventAction):
+		_handle_guest_ban_shortcut(event)
 	_bo_ui_diag_log_input_event(event, "menu_sync_manager")
 	var t_input = OS.get_ticks_usec()
 	# Lock changes are captured by the lock-button toggled signal. The old raw
@@ -12105,7 +12173,21 @@ func _apply_host_content_configuration(config: Dictionary) -> void:
 			_invalidate_selection_element_cache()
 
 
+func _sync_ban_button(selection, from_host: bool) -> void:
+	if not selection is CharacterSelection:
+		return
+	var button = selection.get_node_or_null("%BanButton")
+	if button != null:
+		# The native toggled signal writes ProgressData.settings.
+		button.disabled = from_host
+		button.set_pressed_no_signal(RunData.is_ban_mode_active)
+
+
 func _restore_local_content_configuration() -> void:
+	if _host_ban_mode != null:
+		_host_ban_mode = null
+		RunData.is_ban_mode_active = ChallengeService.is_challenge_completed(ChallengeService.chal_banned_items_hash) and ProgressData.settings.ban_mode_toggled
+		_sync_ban_button(get_tree().current_scene, false)
 	if not _host_content_override_active:
 		return
 	_host_content_override_active = false
