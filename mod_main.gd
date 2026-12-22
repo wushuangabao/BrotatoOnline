@@ -5,18 +5,21 @@ const LOG_NAME = "wushuangabao-BrotatoOnlineFriends"
 
 var mod_dir_path = ""
 var capybara_active = false
+var fantasy_active = false
 var _capybara_counter_scene: PackedScene
 
 
 func _init() -> void:
 	mod_dir_path = ModLoaderMod.get_unpacked_dir().plus_file(MOD_DIR)
+	var fantasy = ModLoaderStore.mod_data.get("YokoAndCave-Fantasy")
+	fantasy_active = fantasy != null and fantasy.is_active and fantasy.is_loadable
 	var capybara = ModLoaderStore.mod_data.get("Dbear-Capybara")
 	capybara_active = capybara != null and capybara.is_active and capybara.is_loadable
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/character_selection_online.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/item_service_session_content.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/gpe_layout.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/dig_sites.gd"))
-	if not capybara_active:
+	if not capybara_active and not fantasy_active:
 		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/enemy_evolution.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/long_description_input.gd"))
 	ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/wave_mutations.gd"))
@@ -141,10 +144,11 @@ func _install_player_local_outline_extension() -> void:
 
 func _enter_tree() -> void:
 	# Loading Evolution while ModLoader sorts the extensions caches the vanilla
-	# Enemy/Boss scripts before Capybara installs its Enemy extension in retail.
-	if capybara_active:
+	# Enemy/Boss scripts before Fantasy or Capybara extends Enemy in retail.
+	if capybara_active or fantasy_active:
 		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/enemy_evolution.gd"))
 		_update_cached_scene_script("res://effect_behaviors/scenes/evolution_scene_effect_behavior")
+	if capybara_active:
 		ModLoaderMod.install_script_extension(mod_dir_path.plus_file("extensions/capybara_blue_whale.gd"))
 		_update_cached_scene_script("res://mods-unpacked/Dbear-Capybara/contents/pets/blue_whale/blue_whale")
 		# ModLoader duplicates each base script without its resource path. Doing

@@ -8,6 +8,13 @@ var recorded_offer = false
 var picked_normal_upgrade = false
 var hid_crystal_panel = false
 
+# In 2.1.5 the online rejection is rendered by the native reroll button.
+# Earlier builds create a dedicated button instead.
+func _reject_button(pane: Node):
+	if pane.get("_capybara_online_reject_active"):
+		return pane._reroll_button
+	return pane.get("capybara_reject_crystal")
+
 func _confirm_crystal(button: Control, container: Node) -> void:
 	if role == "host":
 		button.emit_signal("pressed")
@@ -57,7 +64,11 @@ func _process(_delta):
 		for card in guest._get_upgrade_uis():
 			if card.visible:
 				cards.append([card.upgrade_data.upgrade_id, card.upgrade_data.name])
-		_write(role + "-offer.json", {"cards": cards, "reject": guest.capybara_reject_crystal.is_visible_in_tree()})
+		var reject_button = _reject_button(guest)
+		if not is_instance_valid(reject_button):
+			recorded_offer = false
+			return
+		_write(role + "-offer.json", {"cards": cards, "reject": reject_button.is_visible_in_tree()})
 	if pressed or (role == "client" and not _exists("host-offer.json")):
 		return
 	var idx = 0 if role == "host" else 1
@@ -73,7 +84,7 @@ func _process(_delta):
 		ui.hide()
 		return
 	if role == "host" or decision == "reject":
-		var button = container.capybara_reject_crystal
+		var button = _reject_button(container)
 		if is_instance_valid(button) and button.is_visible_in_tree() and not button.disabled:
 			pressed = true
 			print("CRYSTAL_INPUT ", role, " reject")
@@ -94,7 +105,8 @@ func _run():
 	ProgressData.settings.on_lost_focus = 0
 	session = get_tree().root.find_node("BrotatoOnlineSessionManager", true, false)
 	menu = get_tree().root.find_node("BrotatoOnlineMenuSyncManager", true, false)
-	get_tree().root.find_node("BrotatoOnlineModSettingsManager", true, false).set_lan_host_port(59130)
+	var port = int(OS.get_environment("BROTATO_TEST_PORT")) if OS.has_environment("BROTATO_TEST_PORT") else 59130
+	get_tree().root.find_node("BrotatoOnlineModSettingsManager", true, false).set_lan_host_port(port)
 	get_tree().change_scene(MenuData.character_selection_scene if role == "host" else MenuData.title_screen_scene)
 	yield(get_tree().create_timer(1.0), "timeout")
 	checkpoint = "join"
@@ -103,7 +115,7 @@ func _run():
 		_write("listening.json", {})
 	else:
 		yield(_wait_file("listening.json"), "completed")
-		session.join_lan("127.0.0.1", 59130)
+		session.join_lan("127.0.0.1", port)
 	while session.get_session_member_count() != 2:
 		yield(get_tree().create_timer(0.1), "timeout")
 	if role == "client":

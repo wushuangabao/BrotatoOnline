@@ -13,6 +13,7 @@ const POLL_STALL_WARN_MSEC = 1000
 const POLL_STALL_LOG_INTERVAL_MSEC = 3000
 
 var _peer: NetworkedMultiplayerENet = null
+var _loopback_only = OS.get_environment("BROTATO_ONLINE_LOOPBACK_ONLY") == "1"
 var _is_host = false
 var _active = false
 
@@ -36,10 +37,17 @@ func _ready() -> void:
 	set_process(true)
 
 
+func _new_lan_peer() -> NetworkedMultiplayerENet:
+	var peer = NetworkedMultiplayerENet.new()
+	if _loopback_only:
+		peer.set_bind_ip("127.0.0.1")
+	peer.set_channel_count(4)
+	return peer
+
+
 func start_host(port: int = DEFAULT_PORT) -> int:
 	stop()
-	_peer = NetworkedMultiplayerENet.new()
-	_peer.set_channel_count(4)
+	_peer = _new_lan_peer()
 	var err = _peer.create_server(port, MAX_CLIENTS)
 	if err != OK:
 		_peer = null
@@ -66,8 +74,9 @@ func start_client(address: String, port: int = DEFAULT_PORT) -> int:
 
 
 func _create_client_peer(address: String, port: int) -> int:
-	var next_peer = NetworkedMultiplayerENet.new()
-	next_peer.set_channel_count(4)
+	if _loopback_only and address != "127.0.0.1":
+		return ERR_INVALID_PARAMETER
+	var next_peer = _new_lan_peer()
 	var err = next_peer.create_client(address, port)
 	if err != OK:
 		next_peer.close_connection()

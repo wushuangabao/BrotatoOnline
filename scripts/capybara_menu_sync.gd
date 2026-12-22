@@ -4,7 +4,8 @@ extends "res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/scripts/menu_sync
 # Only the host runs Capybara's choice callback. Clients render its actual rolls.
 const REJECT = "capybara_reject"
 const OFFER = "capybara_crystal_offer"
-const OFFER_CHECK = "upgrade_crystal_check"
+const REALM = "capybara_realm_offer"
+const OFFER_CHECK = "upgrade_capybara_check"
 var next_offer_check_msec = 0
 const SoulFlag = preload("res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/scripts/capybara_soul_flag.gd")
 
@@ -50,6 +51,14 @@ func _apply_one_serialized_player_run_data(index: int, state, preserve: bool = t
 	var applied = ._apply_one_serialized_player_run_data(index, state, preserve)
 	if applied and state is Dictionary and state.has("capybara_bound"):
 		SoulFlag.restore(index, state.capybara_bound)
+	# Local movement counters survive the shop transition. A breakthrough is
+	# settled on the host, so its counters must survive that merge as well.
+	if applied and state is Dictionary and state.has("capybara_realm_character_slot"):
+		var tracking = state.get("tracked_item_effects", {})
+		for field in ["highest", "claimed", "negative_mask", "trial_progress"]:
+			var key = Keys.generate_hash("capybara_realm_" + field)
+			if tracking.has(str(key)):
+				RunData.tracked_item_effects[index][key] = int(tracking[str(key)])
 	return applied
 
 func _build_run_config_for_scene_sync(include_player_run_data: bool = true, held_items_mode: String = SHOP_HELD_ITEMS_SYNC_COMPACT, force_full_held_items: bool = false) -> Dictionary:
@@ -81,31 +90,46 @@ func _crystal_offer(ui, container, index: int) -> String:
 		return ""
 	return "%s/%s/%s" % [RunData.current_wave, option.get_instance_id(), container._reroll_count]
 
+# Capybara reuses the same UpgradeToProcess for the character confirmation
+# and the subsequent random stat picker. Identify the actual roll, not just
+# its negative level or card slot.
+func _realm_offer(ui, container, index: int) -> String:
+	if not is_instance_valid(ui) or not is_instance_valid(container) or not ui._player_is_choosing[index]:
+		return ""
+	var choices = container.get("capybara_realm_choices")
+	if not choices is Array or choices.empty() or not is_instance_valid(choices[0]):
+		return ""
+	return "%s/%s/%s" % [RunData.current_wave, container._level, choices[0].get_instance_id()]
+
 func _queue_changed_progression_states(ui: Node) -> void:
 	._queue_changed_progression_states(ui)
 	# Battle snapshots stop during cleanup. While the host is waiting, send
 	# just the outstanding offer IDs over the still-active menu channel.
-	if not ui.get("capybara_processing_crystal") or OS.get_ticks_msec() < next_offer_check_msec:
+	if OS.get_ticks_msec() < next_offer_check_msec:
 		return
 	next_offer_check_msec = OS.get_ticks_msec() + 1000
 	var slots = _get_slot_manager()
 	for index in RunData.get_player_count():
 		if not slots.is_remote_player_index(index):
 			continue
-		var offer = _crystal_offer(ui, ui._get_player_container(index), index)
-		if offer != "":
+		var pane = ui._get_player_container(index)
+		var crystal = _crystal_offer(ui, pane, index)
+		var realm = _realm_offer(ui, pane, index)
+		if crystal != "" or realm != "":
 			_queue_local_run_page_action({"msg_type": "run_page_action_sync", "action_type": OFFER_CHECK,
-				"screen": "progression", "player_index": index, "crystal_wave": RunData.current_wave, OFFER: offer})
+				"screen": "progression", "player_index": index, "wave": RunData.current_wave,
+				OFFER: crystal, REALM: realm})
 
 func receive_run_page_action_sync(from_steam_id: String, message: Dictionary, self_steam_id: String) -> Dictionary:
 	if message.get("action_type") != OFFER_CHECK:
 		return .receive_run_page_action_sync(from_steam_id, message, self_steam_id)
 	var index = int(message.get("player_index", -1))
-	if not _is_game_host() and _is_local_client_player_index(index) and int(message.get("crystal_wave", -1)) == RunData.current_wave:
+	if not _is_game_host() and _is_local_client_player_index(index) and int(message.get("wave", -1)) == RunData.current_wave:
 		var ui = _find_progression_ui(false)
 		var container = _get_progression_player_container(ui, index)
 		if is_instance_valid(container):
-			request_missing_reward_state(ui, container, "upgrade", message[OFFER])
+			var key = REALM if message.get(REALM, "") != "" else OFFER
+			request_missing_reward_state(ui, container, "upgrade", container.get_meta(key, "") == message.get(key))
 	return {}
 
 func _build_progression_visible_option(player_index: int, ui: Node = null) -> Dictionary:
@@ -115,6 +139,14 @@ func _build_progression_visible_option(player_index: int, ui: Node = null) -> Di
 	if not is_instance_valid(ui):
 		ui = _find_progression_ui()
 	var container = _get_progression_player_container(ui, player_index)
+	var realm = _realm_offer(ui, container, player_index)
+	if realm != "":
+		state[REALM] = realm
+		state["realm_wave"] = RunData.current_wave
+		# Claim replaces the character in-place without emitting the vanilla
+		# upgrade_selected signal. The usual inventory hash alone misses it.
+		RunData.players_data[player_index].set_meta("bo_wave_inventory_changed", RunData.current_wave)
+		return state
 	var offer = _crystal_offer(ui, container, player_index)
 	if offer != "":
 		state[OFFER] = offer
@@ -127,12 +159,23 @@ func _build_progression_visible_option(player_index: int, ui: Node = null) -> Di
 func _apply_progression_visible_option_to_ui(index: int, state: Dictionary) -> bool:
 	if state.has(OFFER) and int(state.get("crystal_wave", -1)) != RunData.current_wave:
 		return false
+	if state.has(REALM) and int(state.get("realm_wave", -1)) != RunData.current_wave:
+		return false
 	var applied = ._apply_progression_visible_option_to_ui(index, state)
 	if not applied:
 		return false
 	var container = _get_progression_player_container(_find_progression_ui(), index)
 	if not is_instance_valid(container) or not container.has_method("_capybara_set_reject_crystal_visible"):
 		return applied
+	if state.has(REALM):
+		container.set_meta(REALM, state[REALM])
+		container._reroll_button.hide()
+		if container.has_method("capybara_refresh_online_realm_header"):
+			container.capybara_refresh_online_realm_header()
+	elif container.has_meta(REALM):
+		container.remove_meta(REALM)
+		if container.has_method("capybara_close_realm_stat_picker"):
+			container.capybara_close_realm_stat_picker()
 	var offer = str(state.get(OFFER, ""))
 	if offer == "" and not container.has_meta(OFFER):
 		return applied
@@ -187,7 +230,7 @@ func _send_crystal_rejection(index: int) -> void:
 
 func _client_reduce_local_progression_marker(index: int, marker_type: String, level_hint: int = 0) -> void:
 	var container = _get_progression_player_container(_find_progression_ui(), index)
-	if marker_type == "upgrade" and is_instance_valid(container) and container.has_meta(OFFER):
+	if marker_type == "upgrade" and is_instance_valid(container) and (container.has_meta(OFFER) or container.has_meta(REALM)):
 		return
 	._client_reduce_local_progression_marker(index, marker_type, level_hint)
 
@@ -206,8 +249,10 @@ func _get_control_for_progression_target(container: Node, target: String):
 func _queue_local_run_page_action(message: Dictionary) -> void:
 	if not _is_game_host() and message.get("action_type") in ["upgrade_select", "upgrade_reroll"]:
 		var container = _get_progression_player_container(_find_progression_ui(), int(message.player_index))
-		if is_instance_valid(container) and container.has_meta(OFFER):
-			message[OFFER] = container.get_meta(OFFER)
+		if is_instance_valid(container):
+			for key in [OFFER, REALM]:
+				if container.has_meta(key):
+					message[key] = container.get_meta(key)
 	._queue_local_run_page_action(message)
 
 func _apply_progression_select_action(index: int, message: Dictionary) -> bool:
@@ -216,20 +261,27 @@ func _apply_progression_select_action(index: int, message: Dictionary) -> bool:
 	var offer = _crystal_offer(ui, container, index)
 	if str(message.get(OFFER, "")) != offer:
 		return false
-	if offer == "":
+	var realm = _realm_offer(ui, container, index)
+	if str(message.get(REALM, "")) != realm:
+		return false
+	if offer == "" and realm == "":
 		if message.get("target") == REJECT:
 			return false
 		return ._apply_progression_select_action(index, message)
 	if container._button_pressed:
 		return false
 	if message.get("target") == REJECT:
-		if not _is_canvas_visible(container.capybara_reject_crystal):
+		if offer == "" or not _is_canvas_visible(container.capybara_reject_crystal):
 			return false
 		container._capybara_on_crystal_rejected()
 	else:
 		var slot = int(message.get("upgrade_index", -1))
 		var cards = container._get_upgrade_uis()
-		if slot < 0 or slot >= cards.size() or not _is_canvas_visible(cards[slot]):
+		if slot < 0 or slot >= cards.size() or not cards[slot].visible:
+			return false
+		# Realm stat buttons live in a separate picker. Its original card row
+		# is intentionally hidden, while crystal buttons stay inside the row.
+		if not _is_canvas_visible(cards[slot].button if realm != "" else cards[slot]):
 			return false
 		var data = cards[slot].upgrade_data
 		if not is_instance_valid(data) or int(message.get("upgrade_id_hash", 0)) != data.upgrade_id_hash:
@@ -241,6 +293,8 @@ func _apply_progression_reroll_action(index: int, message: Dictionary) -> bool:
 	var ui = _find_progression_ui()
 	var container = _get_progression_player_container(ui, index)
 	var offer = _crystal_offer(ui, container, index)
+	if message.has(REALM) or _realm_offer(ui, container, index) != "":
+		return false
 	if str(message.get(OFFER, "")) != offer or (offer != "" and not _is_canvas_visible(container._reroll_button)):
 		return false
 	return ._apply_progression_reroll_action(index, message)

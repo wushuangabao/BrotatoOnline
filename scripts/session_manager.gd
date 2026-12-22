@@ -2807,8 +2807,28 @@ func _client_should_drop_stale_run_page_action(message: Dictionary) -> bool:
 	return false
 
 
+func _handle_fantasy_jobs(from_steam_id: String, message: Dictionary) -> void:
+	var scene = get_tree().current_scene
+	if not _session_active or not is_instance_valid(scene) or not scene.has_method("bo_get_fantasy_jobs"):
+		return
+	if int(message.get("battle_id", -1)) != bo_api_get_battle_id() or int(message.get("wave", -1)) != RunData.current_wave:
+		return
+	var owned = -1
+	if _is_game_host():
+		owned = _get_slot_manager().resolve_owned_player_index(from_steam_id, int(message.get("player_index", -1)))
+		if owned < 0 or not scene._bo_end_wave_callback_started:
+			return
+	elif from_steam_id != _get_game_host_steam_id():
+		return
+	var jobs = scene.bo_get_fantasy_jobs()
+	if jobs != null:
+		jobs.receive(message, owned)
+
 func _handle_run_page_action_sync(from_steam_id: String, message: Dictionary) -> void:
 	var incoming_action_type = str(message.get("action_type", ""))
+	if incoming_action_type == "fantasy_jobs":
+		_handle_fantasy_jobs(from_steam_id, message)
+		return
 	# item_box_item_added is a Host-generated inventory delta. Never accept or relay
 	# a Client-origin packet of this type; Host-local queued actions bypass this handler
 	# and are broadcast directly by _poll_and_send_local_run_page_actions().
@@ -7336,7 +7356,9 @@ func _apply_zone_to_visible_character_selection_ui(local_zone_id: int, host_zone
 		zone_button.select(zone_index)
 	else:
 		zone_button.set("selected", zone_index)
-	selection.call("_setup_zone", zone_index)
+	# OptionButton.select takes an index, but _setup_zone takes the zone ID.
+	# Modded maps such as Sylvan Fantasy (1002) need not be contiguous.
+	selection.call("_setup_zone", local_zone_id)
 	if not host_zone_available:
 		pass
 

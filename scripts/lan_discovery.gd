@@ -12,6 +12,7 @@ const SEARCH_DURATION_MSEC = 2500
 const SEARCH_RETRY_MSEC = 500
 
 var _host_socket: PacketPeerUDP = null
+var _loopback_only = OS.get_environment("BROTATO_ONLINE_LOOPBACK_ONLY") == "1"
 var _search_socket: PacketPeerUDP = null
 var _searching = false
 var _search_started_msec = 0
@@ -35,6 +36,8 @@ func _bind_session_manager() -> void:
 
 func start_host_responder() -> int:
 	stop_host_responder()
+	if _loopback_only:
+		return ERR_UNAVAILABLE
 	_host_socket = PacketPeerUDP.new()
 	var err = _host_socket.listen(DISCOVERY_PORT, "*", 65536)
 	if err != OK:
@@ -50,6 +53,8 @@ func stop_host_responder() -> void:
 
 func start_search() -> int:
 	stop_search()
+	if _loopback_only:
+		return ERR_UNAVAILABLE
 	_search_socket = PacketPeerUDP.new()
 	var err = _search_socket.listen(0, "*", 65536)
 	if err != OK:

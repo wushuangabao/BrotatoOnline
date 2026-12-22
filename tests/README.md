@@ -145,3 +145,36 @@ Run `Test-EquipmentEffectsLan.ps1 -OnlinePackage <zip> -Character xiao_tian_cai 
 The probe seeds the same purchase offer on both peers and emits native UI signals. It checks purchases, duplicate wrenches, combination, sales, landmine copies, effect ownership, item-count caches, linked armor/engineering, currency and two native wave transitions. Repeated full-state restoration is controlled injection at the production receiver. A nested flame-turret roundtrip covers non-template burning data and description arguments.
 
 `Test-MecaUpgradeRetail.ps1 -OnlinePackage <zip>` runs the existing mechanical-upgrade assertions in the same isolated retail setup. Only the test bootstrap and dynamic LAN port differ from the source-project runner; assertions are unchanged. See `docs/equipment-effects-validation.md` for retained failures, evidence and limits.
+
+## Wave-end job and realm choices
+
+Run the workspace retail runner on Windows from the BrotatoMod root. It builds a temporary probe from `tests/wave_choices_lan.gd` and runs two LAN peers on an inactive desktop with separate save folders. Set the paths to a 1.2.0.7 retail folder, a folder containing the Sylvan Fantasy, NewContentLoader and MoreStatsContainer ZIPs, and a Capybara ZIP. The host and guest must use the same Friends build.
+
+```powershell
+python -B scripts/test_game_1204_retail.py lan-fantasy-jobs lan-fantasy-skip lan-capy-realms lan-capy-recovery lan-mixed-rewards lan-mixed-four lan-mixed-four-rejoin --local-mods --installed $game --fantasy-dir $fantasy --capybara-package $capybara --friends-package $friends
+```
+
+- `lan-fantasy-jobs` compares the ordered job lists, decisions and effect counts. `lan-fantasy-sage` checks a guest-only job offer on wave 1. `lan-fantasy-skip` uses a controller to skip a second-stage job on wave 10.
+- `lan-capy-realms` exercises consecutive breakthroughs. `lan-capy-recovery` hides a guest-only panel and resends the previous confirmation while the stat picker is visible.
+- `lan-mixed-rewards` combines both mods and an ordinary level-up. `lan-mixed-four` uses two local seats per peer, two skips, and positive and negative cultivation.
+- `lan-mixed-four-rejoin` drops the first request to add the fourth player, then verifies that the client retries and stops when the host confirms the seat.
+- `lan-all-rewards` also loads the FiveItemShop and NoobsWantToLive builds from `dist` and queues a crystal choice after the realm picker. Run `lan-crystal-accept` and `lan-crystal-reject` to cover Capybara's separate crystal queue.
+
+## Sylvan Fantasy map and shop progression
+
+From the same directory, use the two prerequisite ZIPs and Sylvan Fantasy 1.1.1. These cases use real shop Ready buttons on both peers, an isolated save per peer and the hidden desktop configured by the Python runner.
+
+The Python retail runner and `Invoke-IsolatedRetailTest.ps1` reuse the executable path under `work/migration-retail-loopback`. A local `work/retail-test-slot.txt` can pin the eight-character suffix of an existing test slot. Each run creates a fresh directory and stops if that slot is occupied. With a pinned slot, the runners check for existing inbound TCP and UDP blocks on all current Windows network profiles before launching. They stop if the block is missing. The child processes receive `BROTATO_ONLINE_LOOPBACK_ONLY=1` so the host listens on `127.0.0.1`, clients connect only to that address and LAN discovery stays off. Normal game launches keep network discovery. The runners do not change Windows Firewall rules.
+
+```powershell
+python -B scripts/test_game_1204_retail.py lan-fantasy-shop lan-fantasy-effects lan-fantasy-pause lan-fantasy-retry lan-fantasy-boss lan-fantasy-mixed --local-mods --installed $game --fantasy-dir $fantasy --capybara-package $capybara --friends-package $friends --five-version 1.2.3
+```
+
+- Shop selects zone 1002 from the character menu, opens and closes the job browser, then blesses one of two identical items on each seat. It checks both soul balances, the remaining ordinary copies and the next shop.
+- Effects gives each local seat a guaranteed reroll reward and gives the observing peer zero chance. Both peers must see one reward and one reroll per seat.
+- Pause covers the World Tree wave. The guest pauses on the job picker, opens the job browser and resumes after the host chooses.
+- Retry wipes the party, confirms the native retry on each peer and checks that only one twin pair spawns. Killing one on the host must advance the survivor on both peers.
+- Boss checks both Sylvan Fantasy bosses in wave 20 and the co-op victory scene.
+- Mixed repeats the shop flow with Capybara, FiveItemShop and NoobsWantToLive and checks the fifth offer on both peers. Both seats enter with two jobs and keep them when they choose a third.
+
+The runner rejects script errors, wrong game versions, missing packages, nonzero exits or unequal peer results. Compare the shop and next-wave states in each peer's result JSON. The probe files are excluded from the Workshop ZIP.

@@ -7,6 +7,7 @@ signal client_local_join_requested(local_slot)
 
 const MAX_REMOTE_PLAYERS = 3
 const RESTORE_CHECK_INTERVAL_MSEC = 500
+const LOCAL_JOIN_RETRY_MSEC = 1000
 # Remote placeholders must use vanilla-mapped device ids.
 # InputService creates ui_* / button_* actions for remapped devices 0..7.
 # Prefer the original low ids 1..3. 4 and 5 are fallback ids only when a
@@ -43,6 +44,7 @@ var _remote_steam_id_by_device = {}
 var _device_by_remote_steam_id = {} # Legacy primary-seat lookup only.
 var _remote_local_slot_by_device = {}
 var _client_entries_by_local_slot = {}
+var _pending_local_joins = {}
 var _previous_client_entries_by_local_slot = {}
 var _applying_client_layout = false
 var _remote_devices = []
@@ -265,6 +267,8 @@ func _process(_delta: float) -> void:
 		var t_restore = OS.get_ticks_usec()
 		_restore_tracked_coop_players_if_needed()
 		_sync_client_join_listening()
+		if not _pending_local_joins.empty():
+			_retry_local_joins(now)
 		_bo_slot_diag_cost("restore_check", t_restore)
 
 
@@ -392,6 +396,7 @@ func online_clear_remote_players() -> void:
 	if not _client_entries_by_local_slot.empty():
 		_previous_client_entries_by_local_slot = _client_entries_by_local_slot.duplicate(true)
 	_client_entries_by_local_slot.clear()
+	_pending_local_joins.clear()
 	_online_run_connected_players_snapshot.clear()
 	_mirrored_connected_players.clear()
 	_local_mirrored_player_index = -1
@@ -409,6 +414,7 @@ func online_reset_to_offline(reason: String = "") -> void:
 	if not _client_entries_by_local_slot.empty():
 		_previous_client_entries_by_local_slot = _client_entries_by_local_slot.duplicate(true)
 	_client_entries_by_local_slot.clear()
+	_pending_local_joins.clear()
 	# Leaving a Steam lobby must also release the local COOP topology that this
 	# manager created for online staging. Otherwise the next CharacterSelection
 	# scene can reopen in COOP with an empty/stale slot list, producing focus jumps
@@ -687,6 +693,8 @@ func apply_host_selection_layout(selection_state: Dictionary, self_steam_id: Str
 
 	_local_mirrored_steam_id = self_steam_id
 	_local_mirrored_player_index = new_local_mirrored_player_index
+	for confirmed in used_local_slots:
+		_pending_local_joins.erase(confirmed)
 	_mirrored_connected_players = _duplicate_connected_players(new_connected_players)
 	_remote_steam_id_by_device = new_remote_steam_id_by_device
 	_device_by_remote_steam_id = new_device_by_remote_steam_id
@@ -1521,7 +1529,26 @@ func _capture_client_local_join() -> void:
 		if seat >= 4:
 			continue
 		_client_entries_by_local_slot[seat] = entry
-		emit_signal("client_local_join_requested", seat)
+		_request_local_join(seat)
+
+
+func _request_local_join(seat: int) -> void:
+	_pending_local_joins[seat] = OS.get_ticks_msec() + LOCAL_JOIN_RETRY_MSEC
+	emit_signal("client_local_join_requested", seat)
+
+
+func _retry_local_joins(now: int) -> void:
+	# A reconnect can drop the request while the device is already reserved.
+	# The host matches a repeated request by peer and local slot.
+	if not _is_online_session_active() or _is_slot_mutation_locked():
+		_pending_local_joins.clear()
+		return
+	var scene = get_tree().current_scene
+	if scene == null or not str(scene.filename).ends_with("/character_selection.tscn"):
+		return
+	for seat in _pending_local_joins.keys():
+		if now >= int(_pending_local_joins[seat]):
+			_request_local_join(seat)
 
 
 func _restore_client_selection_after_initialization(scene_id: int) -> void:
@@ -1548,6 +1575,7 @@ func _restore_client_selection_after_initialization(scene_id: int) -> void:
 
 func reject_client_local_join(local_slot: int) -> void:
 	if local_slot > 0:
+		_pending_local_joins.erase(local_slot)
 		# An old denial cannot remove a seat already committed by a newer layout.
 		for index in get_local_player_indices():
 			if get_peer_local_slot(int(index)) == local_slot:

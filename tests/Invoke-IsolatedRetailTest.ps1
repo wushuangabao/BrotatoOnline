@@ -7,11 +7,20 @@ param(
 $ErrorActionPreference = 'Stop'
 $work = (Resolve-Path -LiteralPath (Join-Path $Workspace 'work')).ProviderPath
 $runtime = Join-Path $work 'NoobsWantToLive-retail/common/Brotato'
-$stage = Join-Path $work ('retail-test-' + [guid]::NewGuid().ToString('N'))
+# Share the Python retail runner's path and exclusive directory reservation.
+$slotFile = Join-Path $work 'retail-test-slot.txt'
+$slot = if (Test-Path -LiteralPath $slotFile) { (Get-Content -Raw -LiteralPath $slotFile -Encoding ASCII).Trim() } else { 'loopback' }
+if ($slot -cnotmatch '^[a-z0-9_]{8}$') { throw "Invalid retail test slot in $slotFile" }
+$stage = Join-Path $work ('migration-retail-' + $slot)
 $game = Join-Path $stage 'common/Brotato'
+if (Test-Path -LiteralPath $slotFile) {
+    & "$PSScriptRoot/Assert-RetailFirewall.ps1" -Program (Join-Path $game 'Brotato.exe')
+}
 $mods = Join-Path $stage 'workshop/content/1942280/3834592597'
-New-Item -ItemType Directory -Path $stage | Out-Null
+$previousLoopback = $env:BROTATO_ONLINE_LOOPBACK_ONLY
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
 try {
+    $env:BROTATO_ONLINE_LOOPBACK_ONLY = '1'
     New-Item -ItemType Directory -Path $game,$mods -Force | Out-Null
     foreach ($name in 'Brotato.exe','Brotato.pck','steam_api64.dll','steam_data.json','steam_appid.txt') {
         Copy-Item -LiteralPath (Join-Path $runtime $name) -Destination $game
@@ -21,6 +30,7 @@ try {
     }
     & $EntryPoint @Arguments -Runner $stage
 } finally {
+    $env:BROTATO_ONLINE_LOOPBACK_ONLY = $previousLoopback
     $target = Get-Item -LiteralPath $stage -Force
     if ($target.FullName -ne $stage -or $target.Parent.FullName -ne $work -or
         $target.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected test directory: $stage" }

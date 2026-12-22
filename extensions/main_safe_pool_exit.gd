@@ -1223,11 +1223,52 @@ func _bo_record_pickup(id: String, kind: String, idx: int, full_hp: bool) -> voi
 		_bo_flush_scheduled = true
 		get_tree().create_timer(0.08).connect("timeout", self, "_bo_scheduled_flush", [], CONNECT_ONESHOT)
 
+# Fantasy spawns a twin directly from enemy_spawned, bypassing the normal
+# client birth guard. Both bosses already have independent host network IDs.
+# Mark the incoming scene as summoned, then pair the actual replicas instead.
+func _on_EntitySpawner_enemy_spawned(enemy) -> void:
+	var twin = enemy.enemy_id == "fantasy_twin_blaze" or enemy.enemy_id == "fantasy_twin_frost"
+	if not twin or not has_method("_fantasy_twin_connect") or not _brotato_online_is_online_client():
+		._on_EntitySpawner_enemy_spawned(enemy)
+		return
+	var summoned = get("summoned_twins")
+	if summoned is Array and not summoned.has(enemy.pool_id):
+		summoned.append(enemy.pool_id)
+	._on_EntitySpawner_enemy_spawned(enemy)
+	if summoned is Array:
+		_bo_link_fantasy_twin(enemy)
+
+
+func _bo_link_fantasy_twin(enemy) -> void:
+	var counterpart = "fantasy_twin_frost" if enemy.enemy_id == "fantasy_twin_blaze" else "fantasy_twin_blaze"
+	for other in _entity_spawner.bosses:
+		if not is_instance_valid(other) or other.dead or other.enemy_id != counterpart or other.has_meta("bo_twin_paired"):
+			continue
+		for source in [other, enemy]:
+			var target = enemy if source == other else other
+			source.set_meta("bo_twin_paired", true)
+			source.connect("state_changed", target, "fa_change_state")
+			source.connect("died", target, "fa_died_change_state")
+		return
+
+
+var _bo_fantasy_jobs
+
+func bo_get_fantasy_jobs():
+	if not has_method("_fantasy_process_job_options") or not has_method("ncl_unregister_end_wave_hook"):
+		return null
+	if not is_instance_valid(_bo_fantasy_jobs):
+		_bo_fantasy_jobs = load("res://mods-unpacked/wushuangabao-BrotatoOnlineFriends/scripts/fantasy_job_sync.gd").new()
+		add_child(_bo_fantasy_jobs)
+		_bo_fantasy_jobs.install(self, _brotato_online_get_session_manager())
+	return _bo_fantasy_jobs
+
 func _on_EndWaveTimer_timeout() -> void:
 	if _brotato_online_is_online_session_active() and not _is_wave_failed:
 		if _bo_end_wave_callback_started:
 			return
 		_bo_end_wave_callback_started = true
+		bo_get_fantasy_jobs()
 	if _brotato_online_is_online_session_active():
 		_bo_flush()
 	._on_EndWaveTimer_timeout()

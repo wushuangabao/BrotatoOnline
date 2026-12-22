@@ -939,7 +939,10 @@ func receive_run_page_action_sync(from_steam_id: String, message: Dictionary, se
 			var host_applied_reroll = true
 			if typeof(reroll_state_after) == TYPE_DICTIONARY and reroll_state_after.has("host_applied"):
 				host_applied_reroll = bool(reroll_state_after.get("host_applied", true))
-			if host_applied_reroll:
+			# A full inventory result already includes any random reroll reward.
+			# Running Fantasy again here could grant a different item.
+			var full_result = reroll_state_after is Dictionary and bool(reroll_state_after.get("force_run_data_repair", false))
+			if host_applied_reroll and not full_result:
 				applied = _apply_shop_reroll_action(player_index, message)
 			else:
 				applied = true
@@ -3654,7 +3657,38 @@ func _ensure_shop_item_popup_action_connections_base(shop: Node, player_index: i
 			item_popup.connect("item_discard_button_pressed", shop, "_on_item_discard_button_pressed", [player_index])
 	if not item_popup.is_connected("item_cancel_button_pressed", shop, "_on_item_cancel_button_pressed"):
 		item_popup.connect("item_cancel_button_pressed", shop, "_on_item_cancel_button_pressed", [player_index])
+	# Fantasy replaces the selected resource and closes the popup synchronously.
+	# Observe the result once, after the native handler, even for pad-only presses.
+	if shop.has_method("_fantasy_on_popup_bless_pressed") and is_instance_valid(item_popup._cancel_button):
+		var bless = item_popup._cancel_button.get_parent().get_node_or_null("FantasyBlessButton")
+		if bless != null and not bless.is_connected("pressed", self, "_on_fantasy_blessed"):
+			bless.connect("pressed", self, "_on_fantasy_blessed", [player_index], CONNECT_DEFERRED)
 	_ensure_shop_inventory_custom_popup_button_wiring(item_popup, player_index)
+
+
+func _on_fantasy_blessed(index: int) -> void:
+	if _applying_remote_run_page_action or not _is_online_session_active() or _is_game_start_guard_active():
+		return
+	var shop = _find_shop_node()
+	if not _is_valid_shop_node(shop):
+		return
+	if _is_game_host():
+		if not _get_host_local_player_indices().has(index):
+			return
+		var state = _build_shop_player_state(index, shop, false, false)
+		_include_fantasy_inventory(state, index)
+		_queue_local_run_page_action({"msg_type": "run_page_action_sync", "action_type": "shop_state",
+			"screen": "shop", "player_index": index, "host_state_after": state})
+	elif _get_trusted_shop_sync().owns(index):
+		_trusted_shop_sync.changed(index)
+
+
+func _include_fantasy_inventory(state: Dictionary, index: int) -> void:
+	# Blessings replace gear in place and rerolls may add items without buying.
+	# Include all owned items even in an endless shop, compacting ordinary stacks.
+	_mark_host_shop_run_data_dirty(index)
+	state.merge(_build_shop_run_data_sync_state(index, true, SHOP_HELD_ITEMS_SYNC_COMPACT, true), true)
+	state["force_run_data_repair"] = true
 
 
 func _reset_shop_inventory_custom_button_runtime_state(clear_recent: bool = true) -> void:
@@ -3759,6 +3793,10 @@ func _is_shop_inventory_custom_popup_button(item_popup: Node, button: Node) -> b
 	if not (button is BaseButton):
 		return false
 	if not _safe_node_is_parent_of(item_popup, button):
+		return false
+	# A blessing is synchronized as the owner's resulting gear and soul balance.
+	# Replaying the click would use a stale popup or spend souls a second time.
+	if button.is_connected("pressed", self, "_on_fantasy_blessed"):
 		return false
 	# Exclude vanilla ItemPopup buttons. These already have explicit online paths
 	# (combine/recycle/cancel), and taking them generically would double-execute them.
@@ -6919,9 +6957,8 @@ func refresh_progression_for_join() -> void:
 # A rejoining client may receive the first reliable update before Main is ready.
 # The next visible-panel heartbeat requests the host's current choices, never an
 # old snapshot's choices. Throttle across all player panels on this UI.
-func request_missing_reward_state(ui: Node, container: Node, mode: String, crystal_offer = null) -> void:
+func request_missing_reward_state(ui: Node, container: Node, mode: String, offer_matches: bool = true) -> void:
 	var panel = container._upgrades_container if mode == "upgrade" else container._items_container
-	var offer_matches = crystal_offer == null or str(container.get_meta("capybara_crystal_offer", "")) == crystal_offer
 	if offer_matches and panel.is_visible_in_tree() and str(container.get_meta("bo_confirmed_reward_mode", "")) == mode:
 		return
 	var idx = int(container.player_index)
@@ -12277,6 +12314,7 @@ func _serialize_player_run_data_for_shop_sync(index: int, mode: String) -> Dicti
 	if index >= 0 and index < RunData.get_player_count():
 		var player = RunData.players_data[index]
 		state["pending_mutations"] = player.pending_mutations
+		var blessed_ids = {}
 		for kind in ["items", "weapons"]:
 			var entries = state.get(kind, [])
 			var resources = player.get(kind)
@@ -12286,8 +12324,13 @@ func _serialize_player_run_data_for_shop_sync(index: int, mode: String) -> Dicti
 					continue
 				# PlayerRunData.serialize() caches every uncursed item by my_id. Distinct
 				# variants with the same ID must not inherit the first instance's state.
-				if kind == "items" and (data.is_meca or data.is_mutant or bool(entries[i].get("is_meca", false)) != data.is_meca or bool(entries[i].get("is_mutant", false)) != data.is_mutant):
-					entries[i] = data.serialize()
+				if kind == "items":
+					if _is_fantasy_blessed(data):
+						blessed_ids[data.my_id] = true
+					# Re-serialize later ordinary copies too if the first copy was blessed.
+					var variant = data.is_meca or data.is_mutant or blessed_ids.has(data.my_id)
+					if variant or bool(entries[i].get("is_meca", false)) or bool(entries[i].get("is_mutant", false)):
+						entries[i] = data.serialize()
 				if kind == "weapons" or not _item_runtime_state.can_compact(entries[i]):
 					# Native normal-item cache entries can share the same Dictionary.
 					entries[i] = entries[i].duplicate()
@@ -12309,9 +12352,13 @@ func _mark_host_shop_run_data_dirty(index: int = -1) -> void:
 	_mark_host_shop_run_data_dirty_base(index)
 
 
+func _is_fantasy_blessed(data) -> bool:
+	return data is ItemParentData and Utils.has_method("fa_is_item_blessed") and Utils.call("fa_is_item_blessed", data)
+
+
 func _build_live_inventory_id_key(data) -> String:
 	var key = _build_live_inventory_id_key_base(data)
-	if data != null and (data.is_meca or data.is_mutant):
+	if data != null and (data.is_meca or data.is_mutant or _is_fantasy_blessed(data)):
 		key += ":R" + _item_runtime_state.fingerprint(data)
 	return key
 
@@ -12325,6 +12372,15 @@ func _build_shop_action_delta_state(index: int, action: String, message: Diction
 
 
 func _build_shop_action_delta_state_unstamped(index: int, action: String, message: Dictionary = {}, applied: bool = true) -> Dictionary:
+	if action == "shop_reroll" and applied:
+		var effects = RunData.get_player_effects(index)
+		if not effects.get(Keys.generate_hash("fantasy_gain_item_on_reroll"), []).empty():
+			var shop = _find_shop_node()
+			var state = _build_shop_player_state_unstamped(index, shop, false, false)
+			_append_shop_scalar_state(state, shop, index)
+			state["host_applied"] = true
+			_include_fantasy_inventory(state, index)
+			return state
 	if action == "shop_meca_preview":
 		# A preview changes no inventory. Keep its response independent of backpack size.
 		var state = {"mode": "shop", "shop_delta": true, "delta_action": action, "host_applied": applied, "player_index": index, "meca_parts": int(RunData.get_player_meca_parts(index))}

@@ -1,5 +1,21 @@
 # Brotato Online — 非官方修复版 / Unofficial Fixed Release
 
+## 6.8.13 — 2026-12-22
+
+- 修复幻界树海职业选择卡住的问题。房主为每名玩家生成候选职业，各自选择或跳过，所有人确认后继续结算。
+- 修复幻界树海选图不同步、客机多生成一只双生精英的问题。双生精英仍会在同伴阵亡后切换阶段。
+- 同步商店祝福、消耗的灵魂和刷新时随机获得的道具。同名道具的祝福状态分别保存。
+- 客机添加本地玩家时，如果重连导致加入请求丢失，现在会自动重试，直到房主确认或拒绝。
+- 修复卡皮巴拉突破时的同步问题。突破确认和属性四选一分步处理，连续突破后双方在商店和下一波看到相同的角色强化与领取进度。
+- 调整与幻界树海同时启用时的敌人脚本加载顺序。网络协议更新到 6.5.7，房主和客机需一起更新。
+
+- Fixed a stall during Sylvan Fantasy job selection. The host rolls each player's options. Each player picks a job or skips, and rewards continue once everyone has decided.
+- Guests now load the host's Sylvan Fantasy map. Twin elites spawn as a single pair and still change phase when one dies.
+- Shop blessings, soul costs and random reroll rewards now sync across players. Blessed items stay distinct from unblessed copies of the same item.
+- If a reconnect interrupts a guest’s request to add a local player, the guest retries until the host confirms or declines.
+- Fixed Capybara realm breakthroughs. The confirmation and stat choice are handled separately. Character bonuses and claimed realms stay in sync through the shop and the next wave, including consecutive breakthroughs.
+- Adjusted enemy script loading when Sylvan Fantasy is enabled. Network protocol 6.5.7 requires the host and every guest to update together.
+
 ## 6.8.12 — 2026-12-21
 
 房主决定本局是否启用游戏自带的道具禁用功能。客机的道具禁用设置和挑战解锁进度不受影响。修复了客机使用禁用券后，该玩家仍可能抽到已禁用道具的问题。修复了与卡皮巴拉 2.1.5 同时启用时的击杀计数显示和蟾蜍、金蟾吐弹同步问题。保留对卡皮巴拉 2.1.1 的支持。适配游戏 1.2.0.7，网络协议 6.5.6。房主与所有客户端须一起更新。
